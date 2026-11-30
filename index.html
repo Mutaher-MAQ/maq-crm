@@ -1304,12 +1304,12 @@ function renderDashboard(){
   const rfqsTodo = rfqsToWorkOn();
 
   const showPayment = canSeePayments();
-  const maxCount = Math.max(1, openLeads.length, openRfqs.length, orders.length, showPayment ? receivable.length : lost.length);
+  const maxCount = Math.max(1, openLeads.length, openRfqs.length, orders.length, lost.length);
   const funnelBars = [
     {label:'Leads', count:openLeads.length, color:'#3bc1eb'},
     {label:'Open RFQs', count:openRfqs.length, color:'#2a5fc4'},
     {label:'Orders', count:orders.length, color:'#1f3864'},
-    ...(showPayment ? [{label:'Awaiting Payment', count:receivable.length, color:'#e0912a'}] : [{label:'Lost RFQs', count:lost.length, color:'#d64545'}]),
+    {label:'Lost RFQs', count:lost.length, color:'#d64545'},
   ];
 
   return `
@@ -1319,7 +1319,7 @@ function renderDashboard(){
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Open Leads</span><span class="stat-icon">${icon('leads',18)}</span></div><div class="stat-value">${openLeads.length}</div><div class="stat-sub">${leads.length} total</div><div class="stat-meter" title="Open vs closed leads"><i style="flex:${openLeads.length};background:var(--accent)"></i><i style="flex:${Math.max(0,leads.length-openLeads.length)};background:var(--border-strong)"></i></div></div>
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Open RFQs</span><span class="stat-icon cyan">${icon('rfq',18)}</span></div><div class="stat-value">${openRfqs.length}</div><div class="stat-sub">${won.length} won · ${lost.length} lost</div><div class="stat-meter" title="Open / won / lost"><i style="flex:${openRfqs.length};background:var(--blue)"></i><i style="flex:${won.length};background:var(--green)"></i><i style="flex:${lost.length};background:var(--red)"></i></div></div>
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Won Value</span><span class="stat-icon green">${icon('check',18)}</span></div>${curRows(wonByCurrency)}<div class="stat-sub">${won.length} order${won.length!==1?'s':''}</div></div>
-    ${showPayment ? `<div class="stat-card"><div class="stat-top"><span class="stat-label">Awaiting Payment</span><span class="stat-icon amber">${icon('clock',18)}</span></div>${curRows(receivableByCurrency)}<div class="stat-sub">${receivable.length} order${receivable.length!==1?'s':''}</div></div>` : `<div class="stat-card"><div class="stat-top"><span class="stat-label">Lost RFQs</span><span class="stat-icon red">${icon('lost',18)}</span></div>${curRows(lostByCurrency)}<div class="stat-sub">${lost.length} RFQ${lost.length!==1?'s':''} lost</div></div>`}
+    <div class="stat-card"><div class="stat-top"><span class="stat-label">Lost RFQs</span><span class="stat-icon red">${icon('lost',18)}</span></div>${curRows(lostByCurrency)}<div class="stat-sub">${lost.length} RFQ${lost.length!==1?'s':''} lost</div></div>
   </div>
 
   <div class="dash-grid">
@@ -1763,10 +1763,14 @@ function renderOrdersBoard(rows){
 /* ---------------- Payment Tracker (Kanban) ---------------- */
 function renderPayments(){
   const orders = state.opportunities.filter(o=>o.pipelineStage==='order' && o.winLose==='won');
+  const awaiting = orders.filter(o=>o.paymentStatus!=='received');
   return `
   <div class="page-header">
     <div><h1 class="page-title">Payment Tracker</h1><div class="page-subtitle">${orders.length} won order${orders.length!==1?'s':''} · commission tracked per payment</div></div>
     <div class="header-actions"><button class="btn btn-secondary" data-action="export-payments">${icon('download',15)} Export to Excel</button></div>
+  </div>
+  <div class="stat-grid">
+    <div class="stat-card"><div class="stat-top"><span class="stat-label">Awaiting Payment</span><span class="stat-icon amber">${icon('clock',18)}</span></div>${curRows(sumByCurrency(awaiting))}<div class="stat-sub">${awaiting.length} order${awaiting.length!==1?'s':''}</div></div>
   </div>
   <div class="kanban">
     ${PAYMENT_COLUMNS.map(col=>{
