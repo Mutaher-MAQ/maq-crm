@@ -1796,7 +1796,7 @@ function renderPayments(){
 /* ---------------- Customers ---------------- */
 function renderCustomers(){
   const q = searchQuery.toLowerCase();
-  const rows = state.customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.industry||'').toLowerCase().includes(q));
+  const rows = state.customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.industry||'').toLowerCase().includes(q)).sort(byText(c=>c.name));
   return `
   <div class="page-header">
     <div><h1 class="page-title">Customers</h1><div class="page-subtitle">${state.customers.length} total</div></div>
@@ -1826,7 +1826,7 @@ function renderCustomers(){
 /* ---------------- Principals ---------------- */
 function renderPrincipals(){
   const q = searchQuery.toLowerCase();
-  const rows = state.principals.filter(p => !q || p.name.toLowerCase().includes(q));
+  const rows = state.principals.filter(p => !q || p.name.toLowerCase().includes(q)).sort(byText(p=>p.name));
   return `
   <div class="page-header">
     <div><h1 class="page-title">Principals</h1><div class="page-subtitle">${state.principals.length} total · the OEM manufacturers you represent</div></div>
@@ -2047,11 +2047,12 @@ function renderTeam(){
 }
 
 /* ---------------- Modals ---------------- */
-function customerOptions(selectedId){ return `<option value="">—</option>` + state.customers.map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)}</option>`).join(''); }
-function principalOptions(selectedId){ return `<option value="">—</option>` + state.principals.map(p=>`<option value="${p.id}" ${p.id===selectedId?'selected':''}>${esc(p.name)}</option>`).join(''); }
-function contactOptions(selectedId){ return `<option value="">—</option>` + state.contacts.map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)}</option>`).join(''); }
-function opportunityOptions(selectedId){ return `<option value="">—</option>` + state.opportunities.map(o=>`<option value="${o.id}" ${o.id===selectedId?'selected':''}>${esc(o.projectName||o.opportunityNumber||'Untitled')}</option>`).join(''); }
-function profileOptions(selectedId){ return `<option value="">—</option>` + state.profiles.map(p=>`<option value="${p.id}" ${p.id===selectedId?'selected':''}>${esc(p.fullName)}</option>`).join(''); }
+const byText = f => (a,b)=>String(f(a)||'').localeCompare(String(f(b)||''), undefined, {sensitivity:'base', numeric:true});
+function customerOptions(selectedId){ return `<option value="">—</option>` + [...state.customers].sort(byText(c=>c.name)).map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)}</option>`).join(''); }
+function principalOptions(selectedId){ return `<option value="">—</option>` + [...state.principals].sort(byText(p=>p.name)).map(p=>`<option value="${p.id}" ${p.id===selectedId?'selected':''}>${esc(p.name)}</option>`).join(''); }
+function contactOptions(selectedId){ return `<option value="">—</option>` + [...state.contacts].sort(byText(c=>c.name)).map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)}</option>`).join(''); }
+function opportunityOptions(selectedId){ return `<option value="">—</option>` + [...state.opportunities].sort(byText(o=>o.projectName||o.opportunityNumber||'Untitled')).map(o=>`<option value="${o.id}" ${o.id===selectedId?'selected':''}>${esc(o.projectName||o.opportunityNumber||'Untitled')}</option>`).join(''); }
+function profileOptions(selectedId){ return `<option value="">—</option>` + [...state.profiles].sort(byText(p=>p.fullName)).map(p=>`<option value="${p.id}" ${p.id===selectedId?'selected':''}>${esc(p.fullName)}</option>`).join(''); }
 
 function renderModal(){
   const {type} = modal;
@@ -2452,7 +2453,7 @@ function attachGlobalHandlers(){
   });
   bind('export-customers', ()=>{
     const q = searchQuery.toLowerCase();
-    const rows = state.customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.industry||'').toLowerCase().includes(q));
+    const rows = state.customers.filter(c => !q || c.name.toLowerCase().includes(q) || (c.industry||'').toLowerCase().includes(q)).sort(byText(c=>c.name));
     exportToExcel('customers.xlsx',
       ['Customer','Industry','Website','Contacts','Open Opportunities','Notes'],
       rows.map(c=>[c.name, c.industry||'', c.website||'', state.contacts.filter(p=>p.customerId===c.id).length, state.opportunities.filter(o=>o.customerId===c.id && o.pipelineStage!=='order').length, c.notes||''])
@@ -2460,7 +2461,7 @@ function attachGlobalHandlers(){
   });
   bind('export-principals', ()=>{
     const q = searchQuery.toLowerCase();
-    const rows = state.principals.filter(p => !q || p.name.toLowerCase().includes(q));
+    const rows = state.principals.filter(p => !q || p.name.toLowerCase().includes(q)).sort(byText(p=>p.name));
     exportToExcel('principals.xlsx',
       ['Principal','Notes','Linked Opportunities'],
       rows.map(p=>[p.name, p.notes||'', linkedOppCount(p.id)])
