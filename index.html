@@ -155,6 +155,7 @@
   .stat-icon.cyan{background:rgba(59,193,235,0.16);color:#0b7ea3;}
   .stat-icon.green{background:var(--green-light);color:var(--green);}
   .stat-icon.amber{background:var(--amber-light);color:var(--amber);}
+  .stat-icon.red{background:var(--red-light);color:var(--red);}
   .stat-value{font-family:var(--mono);font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.1;font-variant-numeric:tabular-nums;}
   .stat-sub{font-size:12.5px;color:var(--muted);}
   .stat-value + .stat-sub{margin-top:-8px;}
@@ -1292,9 +1293,8 @@ function renderDashboard(){
   const actionNeeded = orders.filter(o=>!isServiceOpp(o) && (!o.paymentTerms || lcEffective(o)==='pending' || o.shipmentStatus==='pending'));
   const receivable = orders.filter(o=>o.paymentStatus!=='received');
   const receivableByCurrency = sumByCurrency(receivable);
-  // The sales team (Associates) don't see payments: show orders still to be shipped / delivered instead.
-  const awaitingDelivery = orders.filter(o=>o.shipmentStatus!=='done');
-  const awaitingDeliveryByCurrency = sumByCurrency(awaitingDelivery);
+  // The sales team (Associates) don't see payments: show lost RFQs instead.
+  const lostByCurrency = sumByCurrency(lost);
 
   const openTasks = state.tasks.filter(t=>!t.done);
   const overdueTasks = openTasks.filter(t=>t.dueDate && t.dueDate < Date.now());
@@ -1304,12 +1304,12 @@ function renderDashboard(){
   const rfqsTodo = rfqsToWorkOn();
 
   const showPayment = canSeePayments();
-  const maxCount = Math.max(1, openLeads.length, openRfqs.length, orders.length, showPayment ? receivable.length : awaitingDelivery.length);
+  const maxCount = Math.max(1, openLeads.length, openRfqs.length, orders.length, showPayment ? receivable.length : lost.length);
   const funnelBars = [
     {label:'Leads', count:openLeads.length, color:'#3bc1eb'},
     {label:'Open RFQs', count:openRfqs.length, color:'#2a5fc4'},
     {label:'Orders', count:orders.length, color:'#1f3864'},
-    ...(showPayment ? [{label:'Awaiting Payment', count:receivable.length, color:'#e0912a'}] : [{label:'Awaiting Delivery', count:awaitingDelivery.length, color:'#e0912a'}]),
+    ...(showPayment ? [{label:'Awaiting Payment', count:receivable.length, color:'#e0912a'}] : [{label:'Lost RFQs', count:lost.length, color:'#d64545'}]),
   ];
 
   return `
@@ -1319,7 +1319,7 @@ function renderDashboard(){
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Open Leads</span><span class="stat-icon">${icon('leads',18)}</span></div><div class="stat-value">${openLeads.length}</div><div class="stat-sub">${leads.length} total</div><div class="stat-meter" title="Open vs closed leads"><i style="flex:${openLeads.length};background:var(--accent)"></i><i style="flex:${Math.max(0,leads.length-openLeads.length)};background:var(--border-strong)"></i></div></div>
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Open RFQs</span><span class="stat-icon cyan">${icon('rfq',18)}</span></div><div class="stat-value">${openRfqs.length}</div><div class="stat-sub">${won.length} won · ${lost.length} lost</div><div class="stat-meter" title="Open / won / lost"><i style="flex:${openRfqs.length};background:var(--blue)"></i><i style="flex:${won.length};background:var(--green)"></i><i style="flex:${lost.length};background:var(--red)"></i></div></div>
     <div class="stat-card"><div class="stat-top"><span class="stat-label">Won Value</span><span class="stat-icon green">${icon('check',18)}</span></div>${curRows(wonByCurrency)}<div class="stat-sub">${won.length} order${won.length!==1?'s':''}</div></div>
-    ${showPayment ? `<div class="stat-card"><div class="stat-top"><span class="stat-label">Awaiting Payment</span><span class="stat-icon amber">${icon('clock',18)}</span></div>${curRows(receivableByCurrency)}<div class="stat-sub">${receivable.length} order${receivable.length!==1?'s':''}</div></div>` : `<div class="stat-card"><div class="stat-top"><span class="stat-label">Awaiting Delivery</span><span class="stat-icon amber">${icon('clock',18)}</span></div>${curRows(awaitingDeliveryByCurrency)}<div class="stat-sub">${awaitingDelivery.length} order${awaitingDelivery.length!==1?'s':''} not yet shipped / delivered</div></div>`}
+    ${showPayment ? `<div class="stat-card"><div class="stat-top"><span class="stat-label">Awaiting Payment</span><span class="stat-icon amber">${icon('clock',18)}</span></div>${curRows(receivableByCurrency)}<div class="stat-sub">${receivable.length} order${receivable.length!==1?'s':''}</div></div>` : `<div class="stat-card"><div class="stat-top"><span class="stat-label">Lost RFQs</span><span class="stat-icon red">${icon('lost',18)}</span></div>${curRows(lostByCurrency)}<div class="stat-sub">${lost.length} RFQ${lost.length!==1?'s':''} lost</div></div>`}
   </div>
 
   <div class="dash-grid">
