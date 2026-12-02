@@ -343,6 +343,7 @@ const ICON_PATHS = {
   chevron:'<path d="M6 9l6 6 6-6"/>',
   trash:'<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/>',
   menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M16 7l3 3M14 9l2 2"/>',
   logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
   download:'<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 21h16"/>',
   check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
@@ -1129,7 +1130,7 @@ function applyReadOnly(){
   if(!me || me.role!=='director') return;
   const app = document.getElementById('app'); if(!app) return;
   app.querySelectorAll('[data-action^="new-"],[data-action^="save-"],[data-action^="delete-"],[data-action="archive-opp"],[data-action="restore-opp"],[data-action="reopen-rfq"],[data-action="done-followup"],[data-action="advance-rfq"],[data-action="add-opportunity-activity"],[data-action="add-contact-activity"],[data-action="open-merge"],[data-action="run-merge"]').forEach(el=>{ el.style.display='none'; });
-  app.querySelectorAll('[data-action="toggle-task"], .modal input, .modal select, .modal textarea').forEach(el=>{ el.disabled = true; });
+  app.querySelectorAll('[data-action="toggle-task"], .modal input:not([data-keep]), .modal select, .modal textarea').forEach(el=>{ el.disabled = true; });
   app.querySelectorAll('.kanban-card[draggable]').forEach(el=>{ el.draggable = false; });
   app.querySelectorAll('.empty-row .link').forEach(el=>{ el.style.display='none'; });
 }
@@ -1165,7 +1166,8 @@ function renderLogin(){
           <div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div>
           <button class="btn" type="submit" style="width:100%;justify-content:center;padding:11px 16px;margin-top:4px;" ${authLoading?'disabled':''}>${authLoading?'Signing in…':'Sign in'}</button>
         </form>
-        <div class="sub-text" style="text-align:center;margin-top:18px;">No account? Ask your admin for an invite.</div>
+        <div class="sub-text" style="text-align:center;margin-top:14px;"><a href="#" id="forgot-password" class="link">Forgot password?</a></div>
+        <div class="sub-text" style="text-align:center;margin-top:10px;">No account? Ask your admin for an invite.</div>
       </div>
     </div>
   </div>`;
@@ -1181,6 +1183,19 @@ function attachAuthHandlers(){
     const {error} = await sb.auth.signInWithPassword({email:fd.get('email').trim(), password:fd.get('password')});
     authLoading = false;
     if(error){ authError = error.message; render(); }
+  });
+  // Email a reset link; it opens the "set a new password" screen
+  const forgot = document.getElementById('forgot-password');
+  if(forgot) forgot.addEventListener('click', async (e)=>{
+    e.preventDefault();
+    const email = ((form.elements.email||{}).value||'').trim();
+    if(!email){ authError = 'Type your email above first, then click "Forgot password?".'; render(); return; }
+    forgot.textContent = 'Sending…';
+    const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname});
+    authError = error ? error.message : '';
+    if(error){ render(); return; }
+    toast('If that email has an account, a reset link is on its way.', 6000);
+    forgot.textContent = 'Forgot password?';
   });
 }
 
@@ -1253,6 +1268,7 @@ function renderSidebar(){
       <div class="user-card">
         <div class="user-avatar">${esc(initials(who))}</div>
         <div class="user-meta"><div class="user-name" title="${esc(session.user.email)}">${esc(who)}</div><div class="user-role">${esc(roleLine || session.user.email)}</div></div>
+        <button class="btn-ghost-sm" data-action="open-change-password" title="Change password" aria-label="Change password">${icon('key',17)}</button>
         <button class="btn-ghost-sm" data-action="sign-out" title="Sign out" aria-label="Sign out">${icon('logout',17)}</button>
       </div>
     </div>
@@ -2063,7 +2079,23 @@ function renderModal(){
   if(type==='task-form') return renderTaskForm();
   if(type==='alerts') return renderAlerts();
   if(type==='merge') return renderMerge();
+  if(type==='change-password') return renderChangePassword();
   return '';
+}
+
+function renderChangePassword(){
+  return modalShell('Change password', `
+    <form id="change-password-form" autocomplete="off">
+      ${modal.error ? `<div class="auth-error" style="margin-bottom:12px;">${esc(modal.error)}</div>` : ''}
+      <div class="field"><label>Current password</label><input data-keep name="current" type="password" required autocomplete="current-password"></div>
+      <div class="field"><label>New password</label><input data-keep name="password" type="password" minlength="6" required autocomplete="new-password"></div>
+      <div class="field"><label>Confirm new password</label><input data-keep name="confirm" type="password" minlength="6" required autocomplete="new-password"></div>
+      <div class="sub-text">At least 6 characters. You stay signed in on this device.</div>
+    </form>
+  `, `
+    <div></div>
+    <div class="modal-footer-right"><button class="btn btn-secondary" data-action="close-modal">Cancel</button><button class="btn" data-action="submit-password">Change password</button></div>
+  `);
 }
 
 /* ---------------- Merge duplicates (admin only) ---------------- */
@@ -2369,6 +2401,21 @@ function attachGlobalHandlers(){
   app.querySelectorAll('[data-action="search"]').forEach(el=>{ el.addEventListener('input', ()=>{ searchQuery = el.value; render(); restoreFocus(el); }); });
 
   bind('sign-out', async ()=>{ await sb.auth.signOut(); });
+  bind('open-change-password', ()=>{ modal = {type:'change-password'}; render(); });
+  bind('submit-password', busyWrap(async ()=>{
+    const form = document.getElementById('change-password-form');
+    if(!form || !form.reportValidity()) return;
+    const fd = new FormData(form);
+    const fail = msg => { modal = {type:'change-password', error:msg}; render(); };
+    if(fd.get('password') !== fd.get('confirm')) return fail('The new passwords do not match.');
+    if(fd.get('password') === fd.get('current')) return fail('Choose a password different from your current one.');
+    // Confirm the current password first, so a borrowed or unlocked screen can not change it
+    const chk = await sb.auth.signInWithPassword({email: session.user.email, password: fd.get('current')});
+    if(chk.error) return fail('Your current password is not correct.');
+    const {error} = await sb.auth.updateUser({password: fd.get('password')});
+    if(error) return fail(error.message);
+    modal = null; render(); toast('Password changed');
+  }));
 
   bind('new-customer', ()=>{ modal={type:'customer-form', id:null}; render(); });
   bind('new-principal', ()=>{ modal={type:'principal-form', id:null}; render(); });
