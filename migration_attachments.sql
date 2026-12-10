@@ -9,6 +9,7 @@ returns boolean language sql stable security definer as $$
   select exists (
     select 1 from opportunities o
     where o.id = opp and can_see_opp_full(o.id, o.department, o.assigned_to, o.po_principal_id)
+      and (not o.archived or not is_employee())  -- needs migration_archive_hidden_from_employees.sql
   )
 $$;
 
