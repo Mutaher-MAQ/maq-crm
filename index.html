@@ -766,10 +766,9 @@ const SERVICE_STATUSES = [
 const SERVICE_LINES = ['Certification','Industry','B&I','AFC','Technical Centre','Sustainability','Cybersecurity','Training','Testing & Calibration','Inspection'];
 // Bureau Veritas progress detail, kept alongside the main RFQ status (does not move cards between columns)
 const BV_STATUSES = [
-  ['With BV', ['RFQ forwarded to BV','Clarification or site visit pending','BV preparing quote']],
-  ['With client', ['Quote submitted to client','Quote submitted by BV directly','Revised quote submitted','Under client evaluation','Following up with client','On hold by client']],
+  ['Open', ['RFQ forwarded to BV','Clarification or site visit pending','Quote submitted to client','Under client evaluation','Following up with client']],
   ['Won', ['PO awaited','PO received']],
-  ['Closed', ['Lost on price','Lost to competitor','BV did not respond in time','Not in BV scope or capability','Technically disqualified','Cancelled by client']],
+  ['Closed', ['Not in BV scope, capability or qualification','Lost on price','BV responded late or not at all','On hold or cancelled by client','Lost to competitor']],
 ];
 function bvStatusOptions(cur){
   const known = BV_STATUSES.some(([,l])=>l.includes(cur));
