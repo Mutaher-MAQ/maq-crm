@@ -495,7 +495,7 @@ function mapOpportunityFromDb(r){
     id:r.id, pipelineStage:r.pipeline_stage||'rfq', department:r.department||'', archived:!!r.archived, archivedAt: r.archived_at ? new Date(r.archived_at).getTime() : null,
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
-    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'',
+    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'',
     rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date ? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
@@ -764,8 +764,25 @@ const SERVICE_STATUSES = [
   {id:'done', label:'Completed', badge:'badge-green'},
 ];
 const SERVICE_LINES = ['Certification','Industry','B&I','AFC','Technical Centre','Sustainability','Cybersecurity','Training','Testing & Calibration','Inspection'];
+// Bureau Veritas progress detail, kept alongside the main RFQ status (does not move cards between columns)
+const BV_STATUSES = [
+  ['With BV', ['RFQ forwarded to BV','Clarification or site visit pending','BV preparing quote']],
+  ['With client', ['Quote submitted to client','Quote submitted by BV directly','Revised quote submitted','Under client evaluation','Following up with client','On hold by client']],
+  ['Won', ['PO awaited','PO received']],
+  ['Closed', ['Lost on price','Lost to competitor','BV did not respond in time','Not in BV scope or capability','Technically disqualified','Cancelled by client']],
+];
+function bvStatusOptions(cur){
+  const known = BV_STATUSES.some(([,l])=>l.includes(cur));
+  return '<option value="">—</option>' + (cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '') +
+    BV_STATUSES.map(([g,l])=>`<optgroup label="${g}">${l.map(s=>`<option value="${esc(s)}" ${s===cur?'selected':''}>${esc(s)}</option>`).join('')}</optgroup>`).join('');
+}
 function principalIsService(pid){ const p = state.principals.find(x=>x.id===pid); return !!p && p.businessType==='service'; }
-function isServiceOpp(o){ return !!o && (principalIsService(o.poPrincipalId) || (o.id ? opportunityPrincipalIds(o.id).some(principalIsService) : false)); }
+function isServiceOpp(o){
+  if(!o) return false;
+  const ids = o.id ? opportunityPrincipalIds(o.id) : [];
+  if(!o.poPrincipalId && !ids.length) return !!o.serviceLine;   // imported BV records with no principal linked still carry a service line
+  return principalIsService(o.poPrincipalId) || ids.some(principalIsService);
+}
 function deliveryInfo(o){ const list = isServiceOpp(o) ? SERVICE_STATUSES : SIMPLE_STATUSES; return list.find(x=>x.id===o.shipmentStatus) || list[0]; }
 // PO details an order needs once an RFQ is won (CTR # and Job # usually come later, so they are not required)
 const PO_REQUIRED = [['poNumber','PO #'],['poDate','PO Date'],['currency','Currency'],['poValue','PO Value'],['paymentTerms','Payment Terms']];
@@ -797,12 +814,12 @@ function exportWorkbook(filename, sheets){
   XLSX.writeFile(wb, filename);
   toast('Exported '+total+' rows in '+sheets.length+' sheets');
 }
-const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job #','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created','Notes'];
+const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job #','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created','Notes'];
 const expectedCloseText = o => o.expectedQuarter ? (o.expectedQuarter + (o.expectedYear ? ' '+o.expectedYear : '')) : '';
 function oppExportRow(o){
   const isOrder = o.pipelineStage==='order', isLead = o.pipelineStage==='lead';
   const stage = isLead ? ((LEAD_COLUMNS.find(c=>c.id===o.leadStatus)||{}).label||'') : (isOrder ? 'Order' : ((RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||''));
-  return [o.opportunityNumber||'', isOrder?'Order':(isLead?'Lead':'RFQ'), customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', stage,
+  return [o.opportunityNumber||'', isOrder?'Order':(isLead?'Lead':'RFQ'), customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', stage, o.bvStatus||'',
     (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', o.poDate?fmtDate(o.poDate):'',
     (isOrder ? principalName(o.poPrincipalId) : oppPrincipalNames(o))||'', o.paymentTerms||'', isOrder?lcStatusInfo(lcEffective(o)).label:'', isOrder?deliveryInfo(o).label:'', isOrder&&canSeePayments()?(o.paymentStatus||''):'',
     o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), o.winLose||'', o.loseReason||'',
@@ -848,7 +865,7 @@ async function buildBureauVeritasTracker(p){
       o.oemReferenceNumber||'Pending', noteField(notes,'BV opportunity #')||'Pending', valueOf(o), line,
       structured ? noteField(notes,'BV comments') : notes,
       noteField(notes,'BV contact'), noteField(notes,'In BV Salesforce')||'No', closingOf(o),
-      lastAct ? lastAct.note : noteField(notes,'Status update'), firstNameOf(o.assignedTo)
+      [o.bvStatus, lastAct ? lastAct.note : noteField(notes,'Status update')].filter(Boolean).join(' - '), firstNameOf(o.assignedTo)
     ];
   });
   const headers = ['S.No','Date','Customer Name','Description','BVI Ref#','Opportunity Number','Oppty. Value Euro','BV Product Line','Comments','BV Point of Contacts','Sales Force','Closing Date','Status update as of '+ordinalDay(now.getDate())+' '+MONTHS[now.getMonth()],'MAQ Point of Contact'];
@@ -1529,7 +1546,7 @@ function renderRfqList(rfqs){
             <td><div>${esc(o.projectName||o.itemProduct||'Untitled')}${fzcBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${fileCount(o.id)}</div></td>
             <td class="mono">${esc(o.rfqNumber||'—')}</td>
             <td>${esc(oppPrincipalNames(o)||'—')}</td>
-            <td>${stage(o)}</td>
+            <td>${stage(o)}${o.bvStatus?`<div class="sub-text">${esc(o.bvStatus)}</div>`:''}</td>
             <td><span class="badge ${priorityBadge(o.priority)}">${priorityLabel(o.priority)}</span></td>
             <td class="num">${o.poValue ? esc(fmtMoney(o.poValue, o.currency)) : '—'}</td>
             <td class="sub-text">${o.dueDate ? fmtDate(o.dueDate) : '—'}</td>
@@ -1592,6 +1609,7 @@ function renderOpportunities(){
               ${o.opportunityNumber ? `<div class="kanban-card-sub mono">${esc(o.opportunityNumber)}</div>` : ''}
               ${o.poValue ? `<div class="kanban-card-sub" style="font-weight:600;color:var(--primary);">${esc(fmtMoney(o.poValue, o.currency))}</div>` : ''}
               <div class="kanban-card-meta"><span class="badge ${priorityBadge(o.priority)}">${priorityLabel(o.priority)}</span><span>${o.assignedTo?esc(profileName(o.assignedTo)):''}</span></div>
+              ${o.bvStatus ? `<div class="kanban-card-meta" style="margin-top:6px;"><span class="badge badge-blue">${esc(o.bvStatus)}</span></div>` : ''}
               ${(f=>f?`<div class="kanban-card-meta" style="margin-top:6px;"><span class="badge ${f.badge}">⏰ ${f.label}</span></div>`:'')(followUpInfo(o))}
             </div>`).join('')}
         </div>
@@ -2307,7 +2325,8 @@ function renderOpportunityForm(){
         <div class="field"><label>Project / Description</label><input name="projectName" value="${esc(o.projectName)}"></div>
         <div class="field"><label>${svc?'Service / Scope':'Item / Product'}</label><input name="itemProduct" value="${esc(o.itemProduct)}"></div>
       </div>
-      ${svc ? `<div class="field"><label>Service Line</label><input name="serviceLine" list="service-lines" placeholder="e.g. Certification, Industry, B&amp;I" value="${esc(o.serviceLine)}"><datalist id="service-lines">${SERVICE_LINES.map(l=>`<option value="${esc(l)}"></option>`).join('')}</datalist></div>` : ''}
+      ${svc ? `<div class="field"><label>Service Line</label><input name="serviceLine" list="service-lines" placeholder="e.g. Certification, Industry, B&amp;I" value="${esc(o.serviceLine)}"><datalist id="service-lines">${SERVICE_LINES.map(l=>`<option value="${esc(l)}"></option>`).join('')}</datalist></div>
+      ${isLead ? '' : `<div class="field"><label>BV Status</label><select name="bvStatus">${bvStatusOptions(o.bvStatus||'')}</select></div>`}` : ''}
       <div class="field-row">
         <div class="field"><label>Assigned To</label><select name="assignedTo">${profileOptions(o.assignedTo)}</select></div>
         <div class="field"><label>Department</label><select name="department"><option value="">—</option>${DEPARTMENTS.map(d=>`<option value="${d}" ${d===o.department?'selected':''}>${d}</option>`).join('')}</select></div>
@@ -2466,8 +2485,8 @@ function attachGlobalHandlers(){
   });
   bind('export-rfqs', ()=>{
     const rows = state.opportunities.filter(o=>o.pipelineStage==='rfq').sort((a,b)=>b.createdAt-a.createdAt);
-    exportToExcel('rfqs.xlsx', ['CRM Ref #','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','Priority','Offer Currency','Offer Value','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Follow-Up Action','Outcome','Lose Reason','Principal','Owner','Department','Notes'],
-      rows.map(o=>[o.opportunityNumber||'', customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', (RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||'', (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), (FOLLOW_UP_ACTIONS.find(x=>x.id===o.followUpAction)||{}).label||'', o.winLose||'', o.loseReason||'', oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.notes||'']));
+    exportToExcel('rfqs.xlsx', ['CRM Ref #','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Offer Currency','Offer Value','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Follow-Up Action','Outcome','Lose Reason','Principal','Owner','Department','Notes'],
+      rows.map(o=>[o.opportunityNumber||'', customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', (RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||'', o.bvStatus||'', (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), (FOLLOW_UP_ACTIONS.find(x=>x.id===o.followUpAction)||{}).label||'', o.winLose||'', o.loseReason||'', oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.notes||'']));
   });
   bind('export-payments', ()=>{
     const rows = state.opportunities.filter(o=>o.pipelineStage==='order' && o.winLose==='won');
@@ -2890,6 +2909,7 @@ function attachGlobalHandlers(){
       notes: fd.get('notes').trim()||null,
     };
     if(fd.has('serviceLine')) payload.service_line = (fd.get('serviceLine')||'').trim()||null;   // only present on service principals
+    if(fd.has('bvStatus')) payload.bv_status = fd.get('bvStatus')||null;
     if(stage === 'lead'){
       payload.lead_source = fd.get('leadSource')||null;
       payload.lead_score = fd.get('leadScore') ? Number(fd.get('leadScore')) : null;
