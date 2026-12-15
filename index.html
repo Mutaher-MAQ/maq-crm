@@ -2144,6 +2144,12 @@ function renderOppQuotes(o){
     ${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; return `<div data-action="open-quote" data-id="${x.id}" style="display:flex;gap:10px;align-items:center;cursor:pointer;padding:6px 0;"><b>${esc(quoteRef(x))}</b><span class="sub-text">${fmtDate(x.quoteDate)} · ${esc(x.currency)} ${quoteMoney(x.total)}</span><span class="badge ${s.badge}" style="margin-left:auto;">${s.label}</span></div>`; }).join('')}
     <button type="button" class="btn btn-secondary btn-sm" data-action="new-quote-for" data-id="${o.id}">+ New quotation</button>`;
 }
+// A quotation always belongs to an RFQ: pick from the RFQs you can see
+function quoteRfqOptions(selectedId){
+  const label = o => [o.rfqNumber || o.opportunityNumber, customerName(o.customerId), o.itemProduct || o.projectName].filter(x=>x && x!=='—').join(' · ') || 'RFQ';
+  const list = state.opportunities.filter(o=>o.pipelineStage==='rfq' || o.id===selectedId).sort(byText(label));
+  return '<option value="">Choose the RFQ…</option>' + list.map(o=>`<option value="${o.id}" ${o.id===selectedId?'selected':''}>${esc(label(o))}</option>`).join('');
+}
 // The values a quote form starts with: a saved quote, or a blank one prefilled from settings, the RFQ and earlier quotes
 function quoteFormData(q){
   if(q) return Object.assign({}, q);
@@ -2201,6 +2207,7 @@ function renderQuoteForm(){
     ${p.status==='returned' && q.returnReason ? `<div class="po-banner"><b>Returned:</b> ${esc(q.returnReason)}</div>` : ''}
     <form id="quote-form" onsubmit="return false">
     <fieldset ${p.editable?'':'disabled'} style="border:none;margin:0;padding:0;min-width:0;">
+      <div class="field"><label>RFQ this quotation is for *</label><select name="opportunityId" data-action="quote-rfq">${quoteRfqOptions(d.opportunityId)}</select></div>
       <div class="field-row">
         <div class="field"><label>Customer *</label><select name="customerId" data-action="quote-customer">${customerOptions(d.customerId)}</select></div>
         ${field('Customer Ref # (their RFQ)', 'customerRef', d.customerRef)}
@@ -2273,7 +2280,7 @@ function readQuoteForm(){
   const items = readQuoteItems(form).filter(i=>i.desc.trim() || Number(i.price)).map(i=>({desc:i.desc.trim(), qty:Number(i.qty)||0, price:Number(i.price)||0}));
   const t = quoteCalc(items, text('discountPct'), text('taxPct'));
   const cust = state.customers.find(c=>c.id===text('customerId'));
-  return {customer_id: cust?cust.id:null, customer_name: cust?cust.name:'', customer_address:text('customerAddress'), contact_person:text('contactPerson'),
+  return {opportunity_id: text('opportunityId') || null, customer_id: cust?cust.id:null, customer_name: cust?cust.name:'', customer_address:text('customerAddress'), contact_person:text('contactPerson'),
     contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'),
     quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency:'PKR', items, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
     manufacturer:text('manufacturer'), delivery_time:text('deliveryTime'), payment_terms:text('paymentTerms'), incoterms:text('incoterms'), validity_date:dmyToIso(text('validityDate')),
@@ -2282,6 +2289,7 @@ function readQuoteForm(){
 // What is still missing before a quote can go for approval
 function quoteGaps(row){
   const gaps = [];
+  if(!row.opportunity_id) gaps.push('RFQ');
   if(!row.customer_id) gaps.push('customer');
   if(!row.quote_no) gaps.push('quote number');
   if(!row.quote_date) gaps.push('quote date');
@@ -2299,10 +2307,9 @@ async function saveQuote(status, extra){
   const row = Object.assign(readQuoteForm(), extra||{});
   const target = status || (q ? q.status : 'draft');
   const missing = target==='draft' || target==='returned'
-    ? [!row.customer_id && 'customer', !row.quote_no && 'quote number', !row.quote_date && 'quote date'].filter(Boolean) : quoteGaps(row);
+    ? [!row.opportunity_id && 'RFQ', !row.customer_id && 'customer', !row.quote_no && 'quote number', !row.quote_date && 'quote date'].filter(Boolean) : quoteGaps(row);
   if(missing.length){ toast('Please add: '+missing.join(', '), 5000); return; }
   row.status = target;
-  if(!q) row.opportunity_id = m.data.opportunityId || null;
   const {data, error} = await (q ? sb.from('quotations').update(row).eq('id', q.id) : sb.from('quotations').insert(row)).select().single();
   if(error){ quoteError(error); return; }
   const saved = mapQuoteFromDb(data);
@@ -2426,6 +2433,14 @@ function attachQuoteHandlers(){
     items.forEach((i,n)=>{ const cell = form.querySelector(`[data-line="${i.k}"]`); if(cell) cell.textContent = quoteMoney(t.lines[n]); });
     document.getElementById('quote-totals').innerHTML = quoteTotalsHtml(t, disc, tax);
   }, 'input');
+  // Choosing the RFQ fills the customer and the details already known, without overwriting anything typed
+  bind('quote-rfq', (el)=>{
+    const o = state.opportunities.find(x=>x.id===el.value), form = document.getElementById('quote-form'); if(!o || !form) return;
+    const fill = (n, v)=>{ const f = form.elements[n]; if(f && v && !f.value) f.value = v; };
+    if(o.customerId){ form.elements.customerId.value = o.customerId; Object.entries(lastQuoteContact(o.customerId)||{}).forEach(([n,v])=>fill(n,v)); }
+    fill('customerRef', o.rfqNumber); fill('manufacturer', oppPrincipalNames(o));
+    const first = form.querySelector('textarea[name^="it_desc_"]'); if(first) fill(first.name, o.itemProduct || o.projectName);
+  }, 'change');
   bind('quote-customer', (el)=>{
     const last = lastQuoteContact(el.value), form = document.getElementById('quote-form'); if(!last) return;
     Object.entries(last).forEach(([name, value])=>{ const f = form.elements[name]; if(f && !f.value) f.value = value; });

@@ -90,6 +90,7 @@ begin
   if TG_OP = 'INSERT' then
     NEW.created_by := actor;
     NEW.sent_at := null;
+    if NEW.opportunity_id is null then raise exception 'Choose the RFQ this quotation is for'; end if;
     if NEW.status not in ('draft','submitted','approved') then raise exception 'A new quotation starts as a draft'; end if;
     if NEW.status = 'approved' and not appr then raise exception 'Only a quote approver or an admin can approve'; end if;
   else
