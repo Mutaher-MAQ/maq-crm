@@ -2083,7 +2083,7 @@ function mapQuoteFromDb(r){
   return {id:r.id, quoteNo:r.quote_no||'', revision:r.revision||0, opportunityId:r.opportunity_id||'', customerId:r.customer_id||'',
     customerName:r.customer_name||'', customerAddress:r.customer_address||'', contactPerson:r.contact_person||'', contactTitle:r.contact_title||'',
     contactEmail:r.contact_email||'', contactMobile:r.contact_mobile||'', customerRef:r.customer_ref||'', quoteDate:day(r.quote_date), currency:r.currency||'PKR',
-    items:Array.isArray(r.items)?r.items:[], discountPct:Number(r.discount_pct)||0, taxPct:Number(r.tax_pct)||0, total:Number(r.total)||0,
+    items:Array.isArray(r.items)?r.items:[], discountPct:Number(r.discount_pct)||0, taxPct:Number(r.tax_pct)||0, marginPct: r.margin_pct==null ? QUOTE_DEFAULT_MARGIN : Number(r.margin_pct), total:Number(r.total)||0,
     manufacturer:r.manufacturer||'', deliveryTime:r.delivery_time||'', paymentTerms:r.payment_terms||'', incoterms:r.incoterms||'', validityDate:day(r.validity_date),
     terms:r.terms||'', preparedName:r.prepared_name||'', preparedTitle:r.prepared_title||'', preparedMobile:r.prepared_mobile||'',
     status:r.status||'draft', returnReason:r.return_reason||'', createdBy:r.created_by||'', approvedBy:r.approved_by||'',
@@ -2095,13 +2095,19 @@ function isQuoteApprover(){ const me = currentProfile(); return !!me && me.role!
 function personName(n){ n = String(n||''); return n.includes('@') ? n.split('@')[0].split(/[._]+/).filter(Boolean).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ') : n; }
 function quoteRef(q){ return q.quoteNo + (q.revision ? ' Rev.'+q.revision : ''); }
 function quoteMoney(n){ return Math.round(Number(n)||0).toLocaleString('en-US'); }
+// The preparer types the unit cost; the unit price is the cost plus this markup (on cost), editable per quote
+const QUOTE_DEFAULT_MARGIN = 23;
+function quoteMarkup(items, marginPct){
+  return items.map(i=>Object.assign({}, i, {price: Math.round((Number(i.cost)||0) * (1 + (Number(marginPct)||0) / 100))}));
+}
 // Whole rupees. Sales tax is charged on the amount after the discount.
 function quoteCalc(items, discountPct, taxPct){
   const lines = items.map(i=>Math.round((Number(i.qty)||0) * (Number(i.price)||0)));
   const subtotal = lines.reduce((a,b)=>a+b, 0);
   const discount = Math.round(subtotal * (Number(discountPct)||0) / 100);
   const tax = Math.round((subtotal - discount) * (Number(taxPct)||0) / 100);
-  return {lines, subtotal, discount, tax, total: subtotal - discount + tax};
+  const cost = Math.round(items.reduce((a,i)=>a + (Number(i.qty)||0) * (Number(i.cost)||0), 0));
+  return {lines, subtotal, discount, tax, cost, total: subtotal - discount + tax};
 }
 function quoteRows(){
   const q = searchQuery.toLowerCase();
@@ -2156,7 +2162,7 @@ function quoteFormData(q){
   const s = state.quoteSettings || {}, me = currentProfile() || {};
   const mine = [...state.quotations].filter(x=>x.createdBy===me.id).sort((a,b)=>b.createdAt-a.createdAt)[0] || {};
   return {quoteNo:'', revision:0, opportunityId:'', customerId:'', customerAddress:'', contactPerson:'', contactTitle:'', contactEmail:'', contactMobile:'', customerRef:'',
-    quoteDate:Date.now(), currency:'PKR', discountPct:0, taxPct: s.taxPct!=null ? s.taxPct : 18, manufacturer:'', deliveryTime:s.deliveryTime||'', paymentTerms:s.paymentTerms||'',
+    quoteDate:Date.now(), currency:'PKR', discountPct:0, taxPct: s.taxPct!=null ? s.taxPct : 18, marginPct:QUOTE_DEFAULT_MARGIN, manufacturer:'', deliveryTime:s.deliveryTime||'', paymentTerms:s.paymentTerms||'',
     incoterms:s.incoterms||'', validityDate:null, terms:s.terms||'', preparedName: mine.preparedName || personName(me.fullName), preparedTitle: mine.preparedTitle||'', preparedMobile: mine.preparedMobile||'', items:[]};
 }
 function lastQuoteContact(customerId){
@@ -2165,7 +2171,9 @@ function lastQuoteContact(customerId){
 }
 function quoteModal(q, data){
   const d = data || quoteFormData(q);
-  const items = (d.items.length ? d.items : [{desc:'', qty:1, price:''}]).map(i=>({k:quoteItemSeq++, desc:i.desc||'', qty:i.qty, price:i.price}));
+  const items = (d.items.length ? d.items : [{desc:'', qty:1, cost:''}]).map(i=>({k:quoteItemSeq++, desc:i.desc||'', qty:i.qty,
+    // a quote saved before costs were entered has only a price: work the cost back so it prices the same
+    cost: (i.cost!=null && i.cost!=='') ? i.cost : (i.price ? Math.round(i.price / (1 + (d.marginPct!=null ? d.marginPct : QUOTE_DEFAULT_MARGIN)/100) * 100) / 100 : '')}));
   return {type:'quote-form', id:q?q.id:null, data:d, items};
 }
 function openNewQuote(opp){
@@ -2173,7 +2181,7 @@ function openNewQuote(opp){
   const d = quoteFormData(null);
   if(opp){
     d.opportunityId = opp.id; d.customerId = opp.customerId; d.customerRef = opp.rfqNumber; d.manufacturer = oppPrincipalNames(opp);
-    d.items = [{desc: opp.itemProduct || opp.projectName, qty:1, price:''}];
+    d.items = [{desc: opp.itemProduct || opp.projectName, qty:1, cost:''}];
     Object.assign(d, lastQuoteContact(opp.customerId) || {});
   }
   const m = quoteModal(null, d);
@@ -2197,7 +2205,7 @@ function renderQuoteForm(){
   const p = quotePermissions(q);
   modal.startStage = p.status;   // a status change starts the form fresh instead of restoring old typing
   const d = p.editable ? modal.data : q;
-  const items = p.editable ? modal.items : q.items.map((i,n)=>Object.assign({k:'r'+n}, i));
+  const items = p.editable ? quoteMarkup(modal.items, d.marginPct) : q.items.map((i,n)=>Object.assign({k:'r'+n}, i));
   const t = quoteCalc(items, d.discountPct, d.taxPct);
   const s = QUOTE_STATUSES[p.status];
   const field = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value)}" ${extra}></div>`;
@@ -2217,18 +2225,20 @@ function renderQuoteForm(){
       <div class="field-row">${field('Contact Person', 'contactPerson', d.contactPerson)}${field('Designation', 'contactTitle', d.contactTitle)}</div>
       <div class="field-row">${field('Contact Email', 'contactEmail', d.contactEmail)}${field('Contact Mobile', 'contactMobile', d.contactMobile)}</div>
 
-      <div class="form-section-title">Items (price in PKR, before sales tax)</div>
-      <div class="sub-text" style="display:grid;grid-template-columns:minmax(0,1fr) 70px 130px 110px 30px;gap:8px;margin-bottom:5px;"><span>Description</span><span>Qty</span><span>Unit price</span><span style="text-align:right;">Total</span><span></span></div>
+      <div class="form-section-title">Items (PKR, before sales tax)</div>
+      <div class="sub-text" style="display:grid;grid-template-columns:minmax(0,1fr) 62px 108px 100px 108px 30px;gap:8px;margin-bottom:5px;"><span>Description</span><span>Qty</span><span>Unit cost</span><span style="text-align:right;">Unit price</span><span style="text-align:right;">Total</span><span></span></div>
       ${items.map((i,n)=>`
-        <div class="q-item" data-k="${i.k}" style="display:grid;grid-template-columns:minmax(0,1fr) 70px 130px 110px 30px;gap:8px;align-items:start;margin-bottom:8px;">
+        <div class="q-item" data-k="${i.k}" style="display:grid;grid-template-columns:minmax(0,1fr) 62px 108px 100px 108px 30px;gap:8px;align-items:start;margin-bottom:8px;">
           <textarea name="it_desc_${i.k}" rows="2" placeholder="Description, part number…">${esc(i.desc)}</textarea>
           <input name="it_qty_${i.k}" type="number" min="0" step="any" value="${esc(i.qty)}" aria-label="Quantity" placeholder="Qty" data-action="quote-calc">
-          <input name="it_price_${i.k}" type="number" min="0" step="any" value="${esc(i.price)}" aria-label="Unit price" placeholder="Unit price" data-action="quote-calc">
+          <input name="it_cost_${i.k}" type="number" min="0" step="any" value="${esc(i.cost)}" aria-label="Unit cost" placeholder="Unit cost" data-action="quote-calc">
+          <div data-price="${i.k}" style="text-align:right;padding-top:9px;">${i.cost||i.price ? quoteMoney(i.price) : ''}</div>
           <div data-line="${i.k}" style="text-align:right;padding-top:9px;font-weight:600;">${quoteMoney(t.lines[n])}</div>
           ${p.editable && items.length>1 ? `<button type="button" class="icon-btn" data-action="quote-remove-item" data-id="${i.k}" aria-label="Remove item">${icon('trash',16)}</button>` : '<span></span>'}
         </div>`).join('')}
       ${p.editable ? `<button type="button" class="btn btn-secondary btn-sm" data-action="quote-add-item">+ Add item</button>` : ''}
-      <div class="field-row" style="margin-top:14px;">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;">
+        ${field('Margin on cost %', 'marginPct', d.marginPct, 'type="number" min="0" step="any" data-action="quote-calc"')}
         ${field('Discount %', 'discountPct', d.discountPct, 'type="number" min="0" max="100" step="any" data-action="quote-calc"')}
         ${field('Sales Tax %', 'taxPct', d.taxPct, 'type="number" min="0" max="100" step="any" data-action="quote-calc"')}
       </div>
@@ -2266,23 +2276,25 @@ function renderQuoteForm(){
 function quoteTotalsHtml(t, discountPct, taxPct){
   const row = (label, value, strong) => `<div style="display:flex;justify-content:flex-end;gap:18px;${strong?'font-weight:700;font-size:15px;border-top:1px solid var(--border);padding-top:6px;':''}"><span>${label}</span><span style="min-width:130px;text-align:right;">${value}</span></div>`;
   return row('Total', quoteMoney(t.subtotal)) + (Number(discountPct) ? row('Discount '+esc(discountPct)+'%', '− '+quoteMoney(t.discount)) : '')
-    + row('Sales Tax @ '+esc(taxPct||0)+'%', quoteMoney(t.tax)) + row('Grand Total (PKR)', quoteMoney(t.total), true);
+    + row('Sales Tax @ '+esc(taxPct||0)+'%', quoteMoney(t.tax)) + row('Grand Total (PKR)', quoteMoney(t.total), true)
+    + (t.cost ? (() => { const profit = t.subtotal - t.discount - t.cost; return `<div class="sub-text" style="text-align:right;margin-top:8px;">Internal, not printed: cost ${quoteMoney(t.cost)} · profit after discount ${quoteMoney(profit)} (${(profit / t.cost * 100).toFixed(1)}% on cost)</div>`; })() : '');
 }
 function readQuoteItems(form){
   return [...form.querySelectorAll('.q-item')].map(row=>{
     const k = row.dataset.k, v = n => form.querySelector(`[name="${n}_${k}"]`).value;
-    return {k:Number(k), desc:v('it_desc'), qty:v('it_qty'), price:v('it_price')};
+    return {k:Number(k), desc:v('it_desc'), qty:v('it_qty'), cost:v('it_cost')};
   });
 }
 function readQuoteForm(){
   const form = document.getElementById('quote-form'), fd = new FormData(form);
   const text = n => (fd.get(n)||'').trim();
-  const items = readQuoteItems(form).filter(i=>i.desc.trim() || Number(i.price)).map(i=>({desc:i.desc.trim(), qty:Number(i.qty)||0, price:Number(i.price)||0}));
+  const items = quoteMarkup(readQuoteItems(form).filter(i=>i.desc.trim() || Number(i.cost)), text('marginPct'))
+    .map(i=>({desc:i.desc.trim(), qty:Number(i.qty)||0, cost:Number(i.cost)||0, price:i.price}));
   const t = quoteCalc(items, text('discountPct'), text('taxPct'));
   const cust = state.customers.find(c=>c.id===text('customerId'));
   return {opportunity_id: text('opportunityId') || null, customer_id: cust?cust.id:null, customer_name: cust?cust.name:'', customer_address:text('customerAddress'), contact_person:text('contactPerson'),
     contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'),
-    quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency:'PKR', items, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
+    quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency:'PKR', items, margin_pct:Number(text('marginPct'))||0, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
     manufacturer:text('manufacturer'), delivery_time:text('deliveryTime'), payment_terms:text('paymentTerms'), incoterms:text('incoterms'), validity_date:dmyToIso(text('validityDate')),
     terms:text('terms'), prepared_name:text('preparedName'), prepared_title:text('preparedTitle'), prepared_mobile:text('preparedMobile')};
 }
@@ -2293,7 +2305,8 @@ function quoteGaps(row){
   if(!row.customer_id) gaps.push('customer');
   if(!row.quote_no) gaps.push('quote number');
   if(!row.quote_date) gaps.push('quote date');
-  if(!row.items.length || row.items.some(i=>!i.desc || !(i.qty>0) || !(i.price>0))) gaps.push('description, quantity and unit price on every item');
+  if(!row.items.length || row.items.some(i=>!i.desc || !(i.qty>0) || !(i.cost>0))) gaps.push('description, quantity and unit cost on every item');
+  if(row.margin_pct<0) gaps.push('a margin of 0 or more');
   if(row.discount_pct<0 || row.discount_pct>100) gaps.push('a discount between 0 and 100');
   if(!row.validity_date) gaps.push('"Valid Till" date');
   return gaps;
@@ -2346,7 +2359,7 @@ async function reviseQuote(){
   const day = ts => ts ? dmyToIso(fmtDate(ts)) : null;
   const {data, error} = await sb.from('quotations').insert({quote_no:q.quoteNo, revision, opportunity_id:q.opportunityId||null, customer_id:q.customerId||null,
     customer_name:q.customerName, customer_address:q.customerAddress, contact_person:q.contactPerson, contact_title:q.contactTitle, contact_email:q.contactEmail,
-    contact_mobile:q.contactMobile, customer_ref:q.customerRef, quote_date:day(Date.now()), currency:q.currency, items:q.items, discount_pct:q.discountPct, tax_pct:q.taxPct,
+    contact_mobile:q.contactMobile, customer_ref:q.customerRef, quote_date:day(Date.now()), currency:q.currency, items:q.items, margin_pct:q.marginPct, discount_pct:q.discountPct, tax_pct:q.taxPct,
     total:q.total, manufacturer:q.manufacturer, delivery_time:q.deliveryTime, payment_terms:q.paymentTerms, incoterms:q.incoterms, validity_date:null, terms:q.terms,
     prepared_name:q.preparedName, prepared_title:q.preparedTitle, prepared_mobile:q.preparedMobile, status:'draft'}).select().single();
   if(error){ quoteError(error); return; }
@@ -2425,12 +2438,16 @@ function attachQuoteHandlers(){
   bind('new-quote-for', (el)=>openNewQuote(state.opportunities.find(o=>o.id===el.dataset.id)));
   bind('open-quote', (el)=>{ const q = state.quotations.find(x=>x.id===el.dataset.id); if(q){ modal = quoteModal(q); render(); } });
   bind('quote-filter', (el)=>{ quoteFilter = el.dataset.id; render(); });
-  bind('quote-add-item', ()=>{ modal.items = readQuoteItems(document.getElementById('quote-form')).concat([{k:quoteItemSeq++, desc:'', qty:1, price:''}]); render(); });
+  bind('quote-add-item', ()=>{ modal.items = readQuoteItems(document.getElementById('quote-form')).concat([{k:quoteItemSeq++, desc:'', qty:1, cost:''}]); render(); });
   bind('quote-remove-item', (el)=>{ modal.items = readQuoteItems(document.getElementById('quote-form')).filter(i=>i.k!==Number(el.dataset.id)); render(); });
   bind('quote-calc', ()=>{
     const form = document.getElementById('quote-form'); if(!form) return;
-    const items = readQuoteItems(form), disc = form.elements.discountPct.value, tax = form.elements.taxPct.value, t = quoteCalc(items, disc, tax);
-    items.forEach((i,n)=>{ const cell = form.querySelector(`[data-line="${i.k}"]`); if(cell) cell.textContent = quoteMoney(t.lines[n]); });
+    const items = quoteMarkup(readQuoteItems(form), form.elements.marginPct.value), disc = form.elements.discountPct.value, tax = form.elements.taxPct.value, t = quoteCalc(items, disc, tax);
+    items.forEach((i,n)=>{
+      const cell = form.querySelector(`[data-line="${i.k}"]`), price = form.querySelector(`[data-price="${i.k}"]`);
+      if(cell) cell.textContent = quoteMoney(t.lines[n]);
+      if(price) price.textContent = i.cost ? quoteMoney(i.price) : '';
+    });
     document.getElementById('quote-totals').innerHTML = quoteTotalsHtml(t, disc, tax);
   }, 'input');
   // Choosing the RFQ fills the customer and the details already known, without overwriting anything typed

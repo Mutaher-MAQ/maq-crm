@@ -35,6 +35,9 @@ create table if not exists quotations (
   unique (quote_no, revision)
 );
 
+-- markup on the unit cost that gives the unit price (the preparer types the cost)
+alter table quotations add column if not exists margin_pct numeric not null default 23;
+
 create table if not exists quote_settings (
   id int primary key default 1 check (id = 1),
   company_lines text not null default '',
