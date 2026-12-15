@@ -354,6 +354,7 @@ const ICON_PATHS = {
   note:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   lost:'<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
   archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  quote:'<path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   paperclip:'<path d="M21 11l-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/>',
 };
 function icon(name, size){
@@ -452,13 +453,13 @@ const DEPARTMENTS = ['Instrumentation & Control','Electrical','Oil & Gas','Explo
 const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view all, read-only)'}, {id:'admin', label:'Admin'}];
 
 /* ---------------- State ---------------- */
-let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[]};
+let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
 const FILE_BUCKET = 'po-files', MAX_FILE_BYTES = 10*1024*1024;
 function mapFileFromDb(r){ return {id:r.id, opportunityId:r.opportunity_id, name:r.file_name, path:r.storage_path, size:Number(r.size_bytes)||0, type:r.content_type||'', uploadedBy:r.uploaded_by||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()}; }
 function fmtSize(b){ return b>=1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(b/1024))+' KB'; }
 function filesFor(oppId){ return state.files.filter(f=>f.opportunityId===oppId).sort((a,b)=>b.createdAt-a.createdAt); }
 function fileCount(oppId){ const n = filesFor(oppId).length; return n ? ' · '+icon('paperclip',12)+' '+n : ''; }
-function mapNotificationFromDb(r){ return {id:r.id, kind:r.kind, title:r.title, body:r.body||'', opportunityId:r.opportunity_id||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(), readAt: r.read_at ? new Date(r.read_at).getTime() : null}; }
+function mapNotificationFromDb(r){ return {id:r.id, kind:r.kind, title:r.title, body:r.body||'', opportunityId:r.opportunity_id||'', quotationId:r.quotation_id||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now(), readAt: r.read_at ? new Date(r.read_at).getTime() : null}; }
 function unreadCount(){ return state.notifications.filter(n=>!n.readAt).length; }
 let view = 'dashboard';
 let navOpen = false;
@@ -474,7 +475,7 @@ let dataLoaded = false;
 let passwordRecoveryMode = false;
 
 /* ---------------- Auth & data bootstrap ---------------- */
-function mapProfileFromDb(r){ return {id:r.id, email:r.email||'', fullName:r.full_name||r.email||'', department:r.department||'', extraDepartments:r.extra_departments||[], extraPrincipals:r.extra_principals||[], role:r.role||'employee', reportsTo:r.reports_to||''}; }
+function mapProfileFromDb(r){ return {id:r.id, email:r.email||'', fullName:r.full_name||r.email||'', department:r.department||'', extraDepartments:r.extra_departments||[], extraPrincipals:r.extra_principals||[], role:r.role||'employee', reportsTo:r.reports_to||'', quoteApprover:!!r.quote_approver}; }
 function roleLabel(role){ const r = ROLES.find(x=>x.id===role); return r ? r.label.replace(/ \(.*\)$/,'') : (role||''); }
 function currentProfile(){ return session ? state.profiles.find(p=>p.id===session.user.id) : null; }
 // Departments the signed-in user belongs to (admins cover all of them)
@@ -555,6 +556,11 @@ async function loadAllData(){
   state.tasks = (ta.data||[]).map(mapTaskFromDb);
   state.activities = (ac.data||[]).map(mapActivityFromDb);
   state.files = (fl.data||[]).map(mapFileFromDb); // empty (not an error) if migration_attachments.sql has not been run
+  // Quotations: the page says so (no error) if migration_quotations.sql has not been run
+  const [qu, qs] = await Promise.all([sb.from('quotations').select('*').order('created_at', {ascending:false}), sb.from('quote_settings').select('*')]);
+  state.quotesReady = !qu.error;
+  state.quotations = (qu.data||[]).map(mapQuoteFromDb);
+  state.quoteSettings = mapQuoteSettingsFromDb(qs.data && qs.data[0]);
   // Notifications: first have the database add today's due/overdue ones, then load this person's list
   try{ await sb.rpc('generate_due_notifications'); }catch(e){}
   try{
@@ -595,7 +601,9 @@ function unsubscribeRealtime(){
 
 function subscribeRealtime(){
   unsubscribeRealtime();
-  realtimeChannel = sb.channel('crm-changes')
+  realtimeChannel = sb.channel('crm-changes');
+  if(state.quotesReady) realtimeChannel.on('postgres_changes', {event:'*', schema:'public', table:'quotations'}, p=>applyRealtimeChange('quotations', mapQuoteFromDb, p));
+  realtimeChannel
     .on('postgres_changes', {event:'*', schema:'public', table:'profiles'}, p=>applyRealtimeChange('profiles', mapProfileFromDb, p))
     .on('postgres_changes', {event:'*', schema:'public', table:'customers'}, p=>applyRealtimeChange('customers', mapCustomerFromDb, p))
     .on('postgres_changes', {event:'*', schema:'public', table:'principals'}, p=>applyRealtimeChange('principals', mapPrincipalFromDb, p))
@@ -643,7 +651,7 @@ function resetAppState(){
   unsubscribeRealtime();
   dataLoaded = false; bootstrapStarted = false; loadedUserId = null;
   modal = null; view = 'dashboard'; searchQuery = ''; deptFilter = ''; fzcFilter = '';
-  state = {profiles:[],customers:[],principals:[],contacts:[],opportunities:[],archivedOpportunities:[],opportunityPrincipals:[],tasks:[],activities:[],notifications:[],files:[]};
+  state = {profiles:[],customers:[],principals:[],contacts:[],opportunities:[],archivedOpportunities:[],opportunityPrincipals:[],tasks:[],activities:[],notifications:[],files:[],quotations:[],quoteSettings:null,quotesReady:false};
 }
 
 // Sign people out after 15 minutes without any activity (mouse, keys, touch, scroll).
@@ -1263,6 +1271,7 @@ function renderSidebar(){
   const pipelineItems = [
     {id:'leads', icon:'leads', label:'Leads'},
     {id:'opportunities', icon:'rfq', label:'RFQs / Opportunities'},
+    {id:'quotations', icon:'quote', label:'Quotations'},
     {id:'lost', icon:'lost', label:'Lost RFQs'},
     {id:'orders', icon:'orders', label:'Orders & POs'},
     ...(canSeePayments() ? [{id:'payments', icon:'payments', label:'Payment Tracker'}] : []),
@@ -1276,7 +1285,7 @@ function renderSidebar(){
   ];
   const me = currentProfile();
   const isAdmin = me && me.role === 'admin';
-  const navItem = i => `<div class="nav-item ${(view===i.id || (i.id==='principals' && view==='principal-detail'))?'active':''}" data-nav="${i.id}"><span class="nav-icon">${icon(i.icon,18)}</span> ${i.label}</div>`;
+  const navItem = i => `<div class="nav-item ${(view===i.id || (i.id==='principals' && view==='principal-detail'))?'active':''}" data-nav="${i.id}"><span class="nav-icon">${icon(i.icon,18)}</span> ${i.label}${i.id==='quotations' && isQuoteApprover() && state.quotations.some(q=>q.status==='submitted') ? ` <span class="count-pill" style="margin-left:auto;background:var(--accent,#1f9bd7);color:#fff;">${state.quotations.filter(q=>q.status==='submitted').length}</span>` : ''}</div>`;
   const roleLine = me ? [roleLabel(me.role), me.department].filter(Boolean).join(' · ') : '';
   const who = (me && me.fullName && me.fullName !== me.email) ? me.fullName : session.user.email;
   return `
@@ -1305,6 +1314,7 @@ function renderView(){
     case 'dashboard': return renderDashboard();
     case 'leads': return renderLeads();
     case 'opportunities': return renderOpportunities();
+    case 'quotations': return renderQuotations();
     case 'lost': return renderLost();
     case 'archived': return canViewArchive() ? renderArchived() : renderDashboard();
     case 'orders': return renderOrders();
@@ -1657,7 +1667,7 @@ function renderLost(){
 }
 
 /* ---------------- Notifications ---------------- */
-const NOTIF_KINDS = {assigned:{label:'Assigned', badge:'badge-blue'}, status:{label:'Update', badge:'badge-purple'}, team:{label:'Team', badge:'badge-gray'}, due:{label:'Due', badge:'badge-red'}};
+const NOTIF_KINDS = {quote:{label:'Quotation', badge:'badge-green'}, assigned:{label:'Assigned', badge:'badge-blue'}, status:{label:'Update', badge:'badge-purple'}, team:{label:'Team', badge:'badge-gray'}, due:{label:'Due', badge:'badge-red'}};
 function notifTime(ts){ const d=new Date(ts); return fmtDate(ts)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 function renderNotifications(){
   const list = state.notifications, unread = unreadCount();
@@ -2059,6 +2069,387 @@ function renderTasks(){
   `;
 }
 
+/* ---------------- Quotations (pricing) ----------------
+   An employee prepares the quote, an approver (or admin) approves it, then it can be printed and marked as sent.
+   The database enforces these rules; the letterhead, bank details and default terms also live in the database. */
+const QUOTE_STATUSES = {
+  draft:{label:'Draft', badge:'badge-gray'}, submitted:{label:'Waiting approval', badge:'badge-amber'},
+  returned:{label:'Returned', badge:'badge-red'}, approved:{label:'Approved', badge:'badge-green'}, sent:{label:'Sent', badge:'badge-blue'},
+};
+let quoteFilter = 'all';
+let quoteItemSeq = 1;
+function mapQuoteFromDb(r){
+  const day = s => s ? new Date(s+'T00:00:00').getTime() : null;
+  return {id:r.id, quoteNo:r.quote_no||'', revision:r.revision||0, opportunityId:r.opportunity_id||'', customerId:r.customer_id||'',
+    customerName:r.customer_name||'', customerAddress:r.customer_address||'', contactPerson:r.contact_person||'', contactTitle:r.contact_title||'',
+    contactEmail:r.contact_email||'', contactMobile:r.contact_mobile||'', customerRef:r.customer_ref||'', quoteDate:day(r.quote_date), currency:r.currency||'PKR',
+    items:Array.isArray(r.items)?r.items:[], discountPct:Number(r.discount_pct)||0, taxPct:Number(r.tax_pct)||0, total:Number(r.total)||0,
+    manufacturer:r.manufacturer||'', deliveryTime:r.delivery_time||'', paymentTerms:r.payment_terms||'', incoterms:r.incoterms||'', validityDate:day(r.validity_date),
+    terms:r.terms||'', preparedName:r.prepared_name||'', preparedTitle:r.prepared_title||'', preparedMobile:r.prepared_mobile||'',
+    status:r.status||'draft', returnReason:r.return_reason||'', createdBy:r.created_by||'', approvedBy:r.approved_by||'',
+    createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()};
+}
+function mapQuoteSettingsFromDb(r){ return r ? {company:r.company_lines||'', registration:r.registration_lines||'', bank:r.bank_lines||'', terms:r.terms||'', paymentTerms:r.payment_terms||'', deliveryTime:r.delivery_time||'', incoterms:r.incoterms||'', taxPct:Number(r.tax_pct)} : null; }
+function isQuoteApprover(){ const me = currentProfile(); return !!me && me.role!=='director' && (me.role==='admin' || me.quoteApprover); }
+// Some accounts have the email address as their name; a printed quote needs a person's name
+function personName(n){ n = String(n||''); return n.includes('@') ? n.split('@')[0].split(/[._]+/).filter(Boolean).map(w=>w[0].toUpperCase()+w.slice(1)).join(' ') : n; }
+function quoteRef(q){ return q.quoteNo + (q.revision ? ' Rev.'+q.revision : ''); }
+function quoteMoney(n){ return Math.round(Number(n)||0).toLocaleString('en-US'); }
+// Whole rupees. Sales tax is charged on the amount after the discount.
+function quoteCalc(items, discountPct, taxPct){
+  const lines = items.map(i=>Math.round((Number(i.qty)||0) * (Number(i.price)||0)));
+  const subtotal = lines.reduce((a,b)=>a+b, 0);
+  const discount = Math.round(subtotal * (Number(discountPct)||0) / 100);
+  const tax = Math.round((subtotal - discount) * (Number(taxPct)||0) / 100);
+  return {lines, subtotal, discount, tax, total: subtotal - discount + tax};
+}
+function quoteRows(){
+  const q = searchQuery.toLowerCase();
+  return state.quotations.filter(x=>quoteFilter==='all' || (quoteFilter==='draft' ? (x.status==='draft'||x.status==='returned') : x.status===quoteFilter))
+    .filter(x=>!q || [quoteRef(x), x.customerName, x.customerRef, x.items.map(i=>i.desc).join(' ')].join(' ').toLowerCase().includes(q))
+    .sort((a,b)=>b.createdAt-a.createdAt);
+}
+function quoteListTable(list){
+  return `<table>
+    <thead><tr><th>Quote No.</th><th>Date</th><th>Customer</th><th>Item</th><th style="text-align:right;">Total</th><th>Prepared by</th><th>Status</th></tr></thead>
+    <tbody>${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; const first = (x.items[0]&&x.items[0].desc||'').split('\n')[0]; return `
+      <tr data-action="open-quote" data-id="${x.id}" style="cursor:pointer;">
+        <td><b>${esc(quoteRef(x))}</b></td><td>${fmtDate(x.quoteDate)}</td><td>${esc(x.customerName||'—')}</td>
+        <td style="white-space:normal;min-width:180px;">${esc(first)}${x.items.length>1?` <span class="sub-text">+${x.items.length-1} more</span>`:''}</td>
+        <td style="text-align:right;">${esc(x.currency)} ${quoteMoney(x.total)}</td>
+        <td>${x.createdBy?esc(profileName(x.createdBy)):'—'}</td><td><span class="badge ${s.badge}">${s.label}</span></td>
+      </tr>`; }).join('')}</tbody></table>`;
+}
+function renderQuotations(){
+  if(!state.quotesReady) return `<div class="page-header"><div><h1 class="page-title">Quotations</h1><div class="page-subtitle">Not set up yet. Ask your admin to run migration_quotations.sql.</div></div></div>`;
+  const list = quoteRows(), waiting = state.quotations.filter(x=>x.status==='submitted').length;
+  const chip = (id,label)=>`<button class="btn btn-sm ${quoteFilter===id?'':'btn-secondary'}" data-action="quote-filter" data-id="${id}">${label}</button>`;
+  return `
+  <div class="page-header">
+    <div><h1 class="page-title">Quotations</h1><div class="page-subtitle">${state.quotations.length} quotation${state.quotations.length!==1?'s':''}${waiting?` · ${waiting} waiting for approval`:''}</div></div>
+    <div class="header-actions">
+      <input data-action="search" placeholder="Search number, customer, item…" value="${esc(searchQuery)}" style="min-width:240px;">
+      <button class="btn" data-action="new-quote">+ New Quotation</button>
+    </div>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">${chip('all','All')}${chip('submitted','Waiting approval')}${chip('draft','Drafts')}${chip('approved','Approved')}${chip('sent','Sent')}</div>
+  <div class="panel" style="padding:0;overflow-x:auto;">
+    ${list.length ? quoteListTable(list) : `<div class="sub-text" style="padding:34px;text-align:center;">No quotations here yet.</div>`}
+  </div>`;
+}
+function renderOppQuotes(o){
+  if(!state.quotesReady || !o || o.pipelineStage==='lead') return '';
+  const list = state.quotations.filter(x=>x.opportunityId===o.id).sort((a,b)=>b.createdAt-a.createdAt);
+  return `<div class="form-section-title">Quotations</div>
+    ${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; return `<div data-action="open-quote" data-id="${x.id}" style="display:flex;gap:10px;align-items:center;cursor:pointer;padding:6px 0;"><b>${esc(quoteRef(x))}</b><span class="sub-text">${fmtDate(x.quoteDate)} · ${esc(x.currency)} ${quoteMoney(x.total)}</span><span class="badge ${s.badge}" style="margin-left:auto;">${s.label}</span></div>`; }).join('')}
+    <button type="button" class="btn btn-secondary btn-sm" data-action="new-quote-for" data-id="${o.id}">+ New quotation</button>`;
+}
+// The values a quote form starts with: a saved quote, or a blank one prefilled from settings, the RFQ and earlier quotes
+function quoteFormData(q){
+  if(q) return Object.assign({}, q);
+  const s = state.quoteSettings || {}, me = currentProfile() || {};
+  const mine = [...state.quotations].filter(x=>x.createdBy===me.id).sort((a,b)=>b.createdAt-a.createdAt)[0] || {};
+  return {quoteNo:'', revision:0, opportunityId:'', customerId:'', customerAddress:'', contactPerson:'', contactTitle:'', contactEmail:'', contactMobile:'', customerRef:'',
+    quoteDate:Date.now(), currency:'PKR', discountPct:0, taxPct: s.taxPct!=null ? s.taxPct : 18, manufacturer:'', deliveryTime:s.deliveryTime||'', paymentTerms:s.paymentTerms||'',
+    incoterms:s.incoterms||'', validityDate:null, terms:s.terms||'', preparedName: mine.preparedName || personName(me.fullName), preparedTitle: mine.preparedTitle||'', preparedMobile: mine.preparedMobile||'', items:[]};
+}
+function lastQuoteContact(customerId){
+  const x = [...state.quotations].filter(q=>q.customerId===customerId).sort((a,b)=>b.createdAt-a.createdAt)[0];
+  return x ? {customerAddress:x.customerAddress, contactPerson:x.contactPerson, contactTitle:x.contactTitle, contactEmail:x.contactEmail, contactMobile:x.contactMobile} : null;
+}
+function quoteModal(q, data){
+  const d = data || quoteFormData(q);
+  const items = (d.items.length ? d.items : [{desc:'', qty:1, price:''}]).map(i=>({k:quoteItemSeq++, desc:i.desc||'', qty:i.qty, price:i.price}));
+  return {type:'quote-form', id:q?q.id:null, data:d, items};
+}
+function openNewQuote(opp){
+  if(!state.quotesReady){ toast('Quotations are not set up yet'); return; }
+  const d = quoteFormData(null);
+  if(opp){
+    d.opportunityId = opp.id; d.customerId = opp.customerId; d.customerRef = opp.rfqNumber; d.manufacturer = oppPrincipalNames(opp);
+    d.items = [{desc: opp.itemProduct || opp.projectName, qty:1, price:''}];
+    Object.assign(d, lastQuoteContact(opp.customerId) || {});
+  }
+  const m = quoteModal(null, d);
+  modal = m; render();
+  // Suggest the next number from the whole company's quotes, without overwriting anything typed
+  sb.rpc('next_quote_number').then(({data})=>{
+    if(!data || modal!==m) return;
+    const el = document.querySelector('#quote-form [name="quoteNo"]');
+    if(el && !el.value){ el.value = data; m.data.quoteNo = data; }
+  }, ()=>{});
+}
+function quotePermissions(q){
+  const me = currentProfile(), appr = isQuoteApprover(), director = !!me && me.role==='director';
+  const status = q ? q.status : 'draft', own = !q || (me && q.createdBy===me.id);
+  const editable = !director && ((status==='draft'||status==='returned') ? (own||appr) : (status==='submitted' && appr));
+  return {appr, director, status, own, editable};
+}
+function renderQuoteForm(){
+  const q = modal.id ? state.quotations.find(x=>x.id===modal.id) : null;
+  if(modal.id && !q) return '';
+  const p = quotePermissions(q);
+  modal.startStage = p.status;   // a status change starts the form fresh instead of restoring old typing
+  const d = p.editable ? modal.data : q;
+  const items = p.editable ? modal.items : q.items.map((i,n)=>Object.assign({k:'r'+n}, i));
+  const t = quoteCalc(items, d.discountPct, d.taxPct);
+  const s = QUOTE_STATUSES[p.status];
+  const field = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value)}" ${extra}></div>`;
+  const dateField = (label, name, ts) => field(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
+  const body = `
+    ${q ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;"><span class="badge ${s.badge}">${s.label}</span><span class="sub-text">${q.createdBy?'Prepared by '+esc(profileName(q.createdBy)):''}${q.approvedBy?' · approved by '+esc(profileName(q.approvedBy)):''}</span></div>` : ''}
+    ${p.status==='returned' && q.returnReason ? `<div class="po-banner"><b>Returned:</b> ${esc(q.returnReason)}</div>` : ''}
+    <form id="quote-form" onsubmit="return false">
+    <fieldset ${p.editable?'':'disabled'} style="border:none;margin:0;padding:0;min-width:0;">
+      <div class="field-row">
+        <div class="field"><label>Customer *</label><select name="customerId" data-action="quote-customer">${customerOptions(d.customerId)}</select></div>
+        ${field('Customer Ref # (their RFQ)', 'customerRef', d.customerRef)}
+      </div>
+      <div class="field-row">${field('Quote Offer # *', 'quoteNo', d.quoteNo, `placeholder="e.g. ${String(new Date().getFullYear()).slice(2)}/5346/DN" ${q&&q.revision?'readonly':''}`)}${dateField('Quote Date *', 'quoteDate', d.quoteDate)}</div>
+      <div class="field"><label>Customer Address</label><textarea name="customerAddress" rows="2">${esc(d.customerAddress)}</textarea></div>
+      <div class="field-row">${field('Contact Person', 'contactPerson', d.contactPerson)}${field('Designation', 'contactTitle', d.contactTitle)}</div>
+      <div class="field-row">${field('Contact Email', 'contactEmail', d.contactEmail)}${field('Contact Mobile', 'contactMobile', d.contactMobile)}</div>
+
+      <div class="form-section-title">Items (price in PKR, before sales tax)</div>
+      <div class="sub-text" style="display:grid;grid-template-columns:minmax(0,1fr) 70px 130px 110px 30px;gap:8px;margin-bottom:5px;"><span>Description</span><span>Qty</span><span>Unit price</span><span style="text-align:right;">Total</span><span></span></div>
+      ${items.map((i,n)=>`
+        <div class="q-item" data-k="${i.k}" style="display:grid;grid-template-columns:minmax(0,1fr) 70px 130px 110px 30px;gap:8px;align-items:start;margin-bottom:8px;">
+          <textarea name="it_desc_${i.k}" rows="2" placeholder="Description, part number…">${esc(i.desc)}</textarea>
+          <input name="it_qty_${i.k}" type="number" min="0" step="any" value="${esc(i.qty)}" aria-label="Quantity" placeholder="Qty" data-action="quote-calc">
+          <input name="it_price_${i.k}" type="number" min="0" step="any" value="${esc(i.price)}" aria-label="Unit price" placeholder="Unit price" data-action="quote-calc">
+          <div data-line="${i.k}" style="text-align:right;padding-top:9px;font-weight:600;">${quoteMoney(t.lines[n])}</div>
+          ${p.editable && items.length>1 ? `<button type="button" class="icon-btn" data-action="quote-remove-item" data-id="${i.k}" aria-label="Remove item">${icon('trash',16)}</button>` : '<span></span>'}
+        </div>`).join('')}
+      ${p.editable ? `<button type="button" class="btn btn-secondary btn-sm" data-action="quote-add-item">+ Add item</button>` : ''}
+      <div class="field-row" style="margin-top:14px;">
+        ${field('Discount %', 'discountPct', d.discountPct, 'type="number" min="0" max="100" step="any" data-action="quote-calc"')}
+        ${field('Sales Tax %', 'taxPct', d.taxPct, 'type="number" min="0" max="100" step="any" data-action="quote-calc"')}
+      </div>
+      <div id="quote-totals">${quoteTotalsHtml(t, d.discountPct, d.taxPct)}</div>
+
+      <div class="form-section-title">Terms</div>
+      <div class="field-row">${field('Manufacturer', 'manufacturer', d.manufacturer)}${field('Inco Terms', 'incoterms', d.incoterms, 'placeholder="e.g. DDP site"')}</div>
+      <div class="field"><label>Delivery Time</label><input name="deliveryTime" value="${esc(d.deliveryTime)}"></div>
+      <div class="field-row">${field('Payment Terms', 'paymentTerms', d.paymentTerms)}${dateField('Valid Till *', 'validityDate', d.validityDate)}</div>
+      <div class="field"><label>Terms and Conditions</label><textarea name="terms" rows="8">${esc(d.terms)}</textarea></div>
+      <div class="form-section-title">Prepared by (printed on the quote)</div>
+      <div class="field-row">${field('Name', 'preparedName', d.preparedName)}${field('Designation', 'preparedTitle', d.preparedTitle)}</div>
+      <div class="field-row">${field('Mobile', 'preparedMobile', d.preparedMobile)}<div class="field"></div></div>
+    </fieldset>
+    </form>`;
+  const btn = (action, label, cls='') => `<button class="btn ${cls}" data-action="${action}">${label}</button>`;
+  const canDelete = q && !p.director && (isAdmin() || (p.own && (p.status==='draft'||p.status==='returned')));
+  let right = btn('close-modal', p.editable?'Cancel':'Close', 'btn-secondary');
+  if(p.editable){
+    if(p.status==='submitted') right += btn('save-quote','Save changes','btn-secondary') + btn('save-quote-return','Return','btn-secondary') + btn('save-quote-approve','Approve');
+    else right += btn('save-quote','Save draft','btn-secondary') + (p.appr ? btn('save-quote-approve','Approve') : btn('save-quote-submit','Send for approval'));
+  } else if(q && !p.director){
+    if(p.status==='submitted' && p.own) right += btn('save-quote-withdraw','Withdraw to edit','btn-secondary');
+    if(p.status==='approved' && (p.own||p.appr)) right += btn('save-quote-sent','Mark as sent','btn-secondary');
+    if(p.status==='approved'||p.status==='sent') right += btn('new-quote-revision','Revise','btn-secondary');
+  }
+  if(q && (p.status==='approved'||p.status==='sent')) right += btn('print-quote','Print / Save PDF');
+  let html = modalShell(q ? 'Quotation '+esc(quoteRef(q)) : 'New Quotation', body,
+    `<div>${canDelete?btn('delete-quote','Delete','btn-danger'):''}</div><div class="modal-footer-right">${right}</div>`, true)
+    .replace('max-width:680px;', 'max-width:860px;');
+  // A stray click beside the window must not throw away a half-typed quote
+  if(p.editable) html = html.replace('<div class="modal-backdrop" data-action="close-modal">', '<div class="modal-backdrop">');
+  return html;
+}
+function quoteTotalsHtml(t, discountPct, taxPct){
+  const row = (label, value, strong) => `<div style="display:flex;justify-content:flex-end;gap:18px;${strong?'font-weight:700;font-size:15px;border-top:1px solid var(--border);padding-top:6px;':''}"><span>${label}</span><span style="min-width:130px;text-align:right;">${value}</span></div>`;
+  return row('Total', quoteMoney(t.subtotal)) + (Number(discountPct) ? row('Discount '+esc(discountPct)+'%', '− '+quoteMoney(t.discount)) : '')
+    + row('Sales Tax @ '+esc(taxPct||0)+'%', quoteMoney(t.tax)) + row('Grand Total (PKR)', quoteMoney(t.total), true);
+}
+function readQuoteItems(form){
+  return [...form.querySelectorAll('.q-item')].map(row=>{
+    const k = row.dataset.k, v = n => form.querySelector(`[name="${n}_${k}"]`).value;
+    return {k:Number(k), desc:v('it_desc'), qty:v('it_qty'), price:v('it_price')};
+  });
+}
+function readQuoteForm(){
+  const form = document.getElementById('quote-form'), fd = new FormData(form);
+  const text = n => (fd.get(n)||'').trim();
+  const items = readQuoteItems(form).filter(i=>i.desc.trim() || Number(i.price)).map(i=>({desc:i.desc.trim(), qty:Number(i.qty)||0, price:Number(i.price)||0}));
+  const t = quoteCalc(items, text('discountPct'), text('taxPct'));
+  const cust = state.customers.find(c=>c.id===text('customerId'));
+  return {customer_id: cust?cust.id:null, customer_name: cust?cust.name:'', customer_address:text('customerAddress'), contact_person:text('contactPerson'),
+    contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'),
+    quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency:'PKR', items, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
+    manufacturer:text('manufacturer'), delivery_time:text('deliveryTime'), payment_terms:text('paymentTerms'), incoterms:text('incoterms'), validity_date:dmyToIso(text('validityDate')),
+    terms:text('terms'), prepared_name:text('preparedName'), prepared_title:text('preparedTitle'), prepared_mobile:text('preparedMobile')};
+}
+// What is still missing before a quote can go for approval
+function quoteGaps(row){
+  const gaps = [];
+  if(!row.customer_id) gaps.push('customer');
+  if(!row.quote_no) gaps.push('quote number');
+  if(!row.quote_date) gaps.push('quote date');
+  if(!row.items.length || row.items.some(i=>!i.desc || !(i.qty>0) || !(i.price>0))) gaps.push('description, quantity and unit price on every item');
+  if(row.discount_pct<0 || row.discount_pct>100) gaps.push('a discount between 0 and 100');
+  if(!row.validity_date) gaps.push('"Valid Till" date');
+  return gaps;
+}
+function quoteError(error){ toast(error.code==='23505' ? 'That quote number is already used. Change it and save again.' : 'Could not save: '+error.message, 5000); }
+// status: undefined keeps the current one
+async function saveQuote(status, extra){
+  const m = modal, form = document.getElementById('quote-form');
+  if(!m || m.type!=='quote-form' || !form || !datesValid(form)) return;
+  const q = m.id ? state.quotations.find(x=>x.id===m.id) : null;
+  const row = Object.assign(readQuoteForm(), extra||{});
+  const target = status || (q ? q.status : 'draft');
+  const missing = target==='draft' || target==='returned'
+    ? [!row.customer_id && 'customer', !row.quote_no && 'quote number', !row.quote_date && 'quote date'].filter(Boolean) : quoteGaps(row);
+  if(missing.length){ toast('Please add: '+missing.join(', '), 5000); return; }
+  row.status = target;
+  if(!q) row.opportunity_id = m.data.opportunityId || null;
+  const {data, error} = await (q ? sb.from('quotations').update(row).eq('id', q.id) : sb.from('quotations').insert(row)).select().single();
+  if(error){ quoteError(error); return; }
+  const saved = mapQuoteFromDb(data);
+  upsertLocal('quotations', saved); flashSaved(saved.id);
+  modal = (target==='submitted' || target==='returned') ? null : quoteModal(saved);
+  render();
+  toast({draft:'Draft saved', submitted:'Sent for approval', approved:'Approved. You can now print it.', returned:'Returned to the preparer'}[target] || 'Saved', 3500);
+}
+async function setQuoteStatus(status){
+  const q = state.quotations.find(x=>x.id===modal.id); if(!q) return null;
+  const {data, error} = await sb.from('quotations').update({status}).eq('id', q.id).select().single();
+  if(error){ quoteError(error); return null; }
+  const saved = mapQuoteFromDb(data); upsertLocal('quotations', saved); modal = quoteModal(saved); render();
+  return saved;
+}
+// Sending a quote also records the offer on its RFQ, so the reports stay up to date
+async function markQuoteSent(){
+  const q = state.quotations.find(x=>x.id===modal.id); if(!q) return;
+  const o = state.opportunities.find(x=>x.id===q.opportunityId && x.pipelineStage==='rfq' && x.winLose==='pending');
+  if(!confirm('Mark quotation '+quoteRef(q)+' as sent to the customer?' + (o ? ' Its RFQ will show Offer Submitted, value PKR '+quoteMoney(q.total)+'.' : ''))) return;
+  if(!await setQuoteStatus('sent')) return;
+  if(!o){ toast('Marked as sent'); return; }
+  const {data, error} = await sb.from('opportunities').update({rfq_status:'offer_submitted', po_value:q.total, currency:'PKR'}).eq('id', o.id).select().single();
+  if(error){ toast('Marked as sent, but the RFQ could not be updated: '+error.message, 6000); return; }
+  upsertLocal('opportunities', mapOpportunityFromDb(data));
+  const act = await sb.from('activities').insert({opportunity_id:o.id, type:'note', note:'Quotation '+quoteRef(q)+' sent: PKR '+quoteMoney(q.total)}).select().single();
+  if(!act.error) upsertLocal('activities', mapActivityFromDb(act.data));
+  render(); toast('Marked as sent and RFQ updated', 3500);
+}
+async function reviseQuote(){
+  const q = state.quotations.find(x=>x.id===modal.id); if(!q) return;
+  const revision = Math.max(...state.quotations.filter(x=>x.quoteNo===q.quoteNo).map(x=>x.revision)) + 1;
+  if(!confirm('Make revision '+revision+' of '+q.quoteNo+'? It starts as a draft and needs approval again.')) return;
+  const day = ts => ts ? dmyToIso(fmtDate(ts)) : null;
+  const {data, error} = await sb.from('quotations').insert({quote_no:q.quoteNo, revision, opportunity_id:q.opportunityId||null, customer_id:q.customerId||null,
+    customer_name:q.customerName, customer_address:q.customerAddress, contact_person:q.contactPerson, contact_title:q.contactTitle, contact_email:q.contactEmail,
+    contact_mobile:q.contactMobile, customer_ref:q.customerRef, quote_date:day(Date.now()), currency:q.currency, items:q.items, discount_pct:q.discountPct, tax_pct:q.taxPct,
+    total:q.total, manufacturer:q.manufacturer, delivery_time:q.deliveryTime, payment_terms:q.paymentTerms, incoterms:q.incoterms, validity_date:null, terms:q.terms,
+    prepared_name:q.preparedName, prepared_title:q.preparedTitle, prepared_mobile:q.preparedMobile, status:'draft'}).select().single();
+  if(error){ quoteError(error); return; }
+  const saved = mapQuoteFromDb(data); upsertLocal('quotations', saved); modal = quoteModal(saved); render(); toast('Revision created');
+}
+function quoteDocument(q){
+  const s = state.quoteSettings || {company:'', registration:'', bank:''};
+  const t = quoteCalc(q.items, q.discountPct, q.taxPct);
+  const lines = v => esc(v).replace(/\n/g,'<br>');
+  const pair = (label, value) => value ? `<tr><th>${label}</th><td>${lines(value)}</td></tr>` : '';
+  const sum = (label, value, cls='') => `<tr class="${cls}"><td colspan="4">${label}</td><td class="num">${value}</td></tr>`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc((q.customerName+'_'+quoteRef(q)).replace(/[\\/:*?"<>|]+/g,'-'))}</title><style>
+    @page{size:A4;margin:13mm 14mm 15mm;}
+    *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    body{font-family:"Yu Gothic UI","Yu Gothic",Poppins,"Segoe UI",sans-serif;font-size:9.6pt;line-height:1.34;color:#142033;margin:0;}
+    header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #102244;padding-bottom:9px;}
+    header .company{text-align:right;font-size:8.5pt;color:#46536b;}
+    h1{font-size:14pt;text-align:center;margin:8px 0 6px;color:#102244;}
+    .meta{display:flex;justify-content:space-between;gap:22px;margin-bottom:9px;}
+    table{border-collapse:collapse;}
+    .kv th{text-align:left;font-weight:600;padding:1px 10px 1px 0;vertical-align:top;white-space:nowrap;}
+    .kv td{padding:1px 0;vertical-align:top;}
+    .items{width:100%;margin-bottom:9px;}
+    .items th{background:#102244;color:#fff;font-weight:600;padding:5px 7px;border:1px solid #102244;font-size:9pt;}
+    .items td{border:1px solid #b9c2d6;padding:3px 7px;vertical-align:top;}
+    .items tr{break-inside:avoid;}
+    .num{text-align:right;white-space:nowrap;}
+    .items tr.sum td{text-align:right;} .items tr.grand td{font-weight:700;background:#eef2f9;}
+    .terms{white-space:pre-wrap;font-size:8.3pt;line-height:1.36;margin-top:2px;}
+    h2{font-size:10pt;margin:10px 0 2px;color:#102244;}
+    .sign{margin-top:10px;break-inside:avoid;}
+  </style></head><body>
+    <header>${maqLogo(190).replace(/fill="#fff"/g,'fill="#102244"')}<div class="company">${lines(s.company)}</div></header>
+    <h1>Commercial Quotation</h1>
+    <div class="meta">
+      <div><b>To</b><br>${esc(q.customerName)}<br>${lines(q.customerAddress)}
+        ${q.contactPerson ? `<br><br>Attn: ${esc(q.contactPerson)}${q.contactTitle?', '+esc(q.contactTitle):''}` : ''}${q.contactEmail?'<br>'+esc(q.contactEmail):''}${q.contactMobile?'<br>'+esc(q.contactMobile):''}</div>
+      <table class="kv">${pair('Quote Offer #', quoteRef(q))}${pair('Date', fmtDate(q.quoteDate))}${pair('Customer Ref #', q.customerRef)}</table>
+    </div>
+    <table class="items">
+      <thead><tr><th style="width:42px;">S. No</th><th style="text-align:left;">Description</th><th style="width:44px;">Qty</th><th style="width:100px;">Unit Price (PKR)</th><th style="width:105px;">Total Price (PKR)</th></tr></thead>
+      <tbody>
+        ${q.items.map((i,n)=>`<tr><td style="text-align:center;">${n+1}</td><td>${lines(i.desc)}</td><td style="text-align:center;">${esc(i.qty)}</td><td class="num">${quoteMoney(i.price)}</td><td class="num">${quoteMoney(t.lines[n])}</td></tr>`).join('')}
+        ${sum('Total', quoteMoney(t.subtotal), 'sum')}
+        ${q.discountPct ? sum('Discount '+esc(q.discountPct)+'%', quoteMoney(t.discount), 'sum') : ''}
+        ${q.taxPct ? sum('Sales Tax @ '+esc(q.taxPct)+'%', quoteMoney(t.tax), 'sum') : ''}
+        ${sum('Grand Total', quoteMoney(t.total), 'sum grand')}
+      </tbody>
+    </table>
+    <table class="kv">${pair('Manufacturer', q.manufacturer)}${pair('Delivery Time', q.deliveryTime)}${pair('Payment Terms', q.paymentTerms)}${pair('Inco Terms', q.incoterms)}${pair('Validity', q.validityDate ? 'Till '+fmtDate(q.validityDate) : '')}</table>
+    <div style="margin-top:8px;">${lines([s.registration, s.bank].filter(Boolean).join('\n'))}</div>
+    ${q.terms ? `<h2>Commercial Terms</h2><div class="terms">${esc(q.terms)}</div>` : ''}
+    <div class="sign"><b>${esc(q.preparedName)}</b>${q.preparedTitle?'<br>'+esc(q.preparedTitle):''}${q.preparedMobile?'<br>'+esc(q.preparedMobile):''}<br>MAQ International</div>
+  </body></html>`;
+}
+// Print through a hidden frame, so no pop-up is needed; "Save as PDF" is in the print window
+function printQuote(){
+  const q = state.quotations.find(x=>x.id===modal.id);
+  if(!q || (q.status!=='approved' && q.status!=='sent')) return;
+  if(!state.quoteSettings){ toast('The letterhead is not set up yet; ask your admin'); return; }
+  const old = document.getElementById('print-frame'); if(old) old.remove();
+  const frame = document.createElement('iframe');
+  frame.id = 'print-frame';
+  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  frame.onload = ()=>{
+    const pageTitle = document.title;
+    document.title = frame.contentDocument.title;   // suggested PDF file name
+    frame.contentWindow.focus(); frame.contentWindow.print();
+    setTimeout(()=>{ document.title = pageTitle; }, 1000);
+  };
+  frame.srcdoc = quoteDocument(q);
+  document.body.appendChild(frame);
+}
+function attachQuoteHandlers(){
+  bind('new-quote', ()=>openNewQuote(null));
+  bind('new-quote-for', (el)=>openNewQuote(state.opportunities.find(o=>o.id===el.dataset.id)));
+  bind('open-quote', (el)=>{ const q = state.quotations.find(x=>x.id===el.dataset.id); if(q){ modal = quoteModal(q); render(); } });
+  bind('quote-filter', (el)=>{ quoteFilter = el.dataset.id; render(); });
+  bind('quote-add-item', ()=>{ modal.items = readQuoteItems(document.getElementById('quote-form')).concat([{k:quoteItemSeq++, desc:'', qty:1, price:''}]); render(); });
+  bind('quote-remove-item', (el)=>{ modal.items = readQuoteItems(document.getElementById('quote-form')).filter(i=>i.k!==Number(el.dataset.id)); render(); });
+  bind('quote-calc', ()=>{
+    const form = document.getElementById('quote-form'); if(!form) return;
+    const items = readQuoteItems(form), disc = form.elements.discountPct.value, tax = form.elements.taxPct.value, t = quoteCalc(items, disc, tax);
+    items.forEach((i,n)=>{ const cell = form.querySelector(`[data-line="${i.k}"]`); if(cell) cell.textContent = quoteMoney(t.lines[n]); });
+    document.getElementById('quote-totals').innerHTML = quoteTotalsHtml(t, disc, tax);
+  }, 'input');
+  bind('quote-customer', (el)=>{
+    const last = lastQuoteContact(el.value), form = document.getElementById('quote-form'); if(!last) return;
+    Object.entries(last).forEach(([name, value])=>{ const f = form.elements[name]; if(f && !f.value) f.value = value; });
+  }, 'change');
+  bind('save-quote', busyWrap(()=>saveQuote()));
+  bind('save-quote-submit', busyWrap(()=>saveQuote('submitted')));
+  bind('save-quote-approve', busyWrap(()=>saveQuote('approved')));
+  bind('save-quote-return', busyWrap(async ()=>{
+    const reason = (prompt('What needs to change? The preparer will see this.')||'').trim();
+    if(reason) await saveQuote('returned', {return_reason:reason});
+  }));
+  bind('save-quote-withdraw', busyWrap(()=>setQuoteStatus('draft')));
+  bind('save-quote-sent', busyWrap(markQuoteSent));
+  bind('new-quote-revision', busyWrap(reviseQuote));
+  bind('print-quote', printQuote);
+  bind('delete-quote', busyWrap(async ()=>{
+    const q = state.quotations.find(x=>x.id===modal.id);
+    if(!q || !confirm('Delete quotation '+quoteRef(q)+'? This cannot be undone.')) return;
+    const {data, error} = await sb.from('quotations').delete().eq('id', q.id).select();
+    if(error || !data || !data.length){ toast(error ? 'Error: '+error.message : 'You cannot delete this quotation'); return; }
+    removeLocal('quotations', q.id); modal = null; render(); toast('Deleted');
+  }));
+}
+
 /* ---------------- Team (admin only) ---------------- */
 function renderTeam(){
   const rows = [...state.profiles].sort((a,b)=>a.email.localeCompare(b.email));
@@ -2078,6 +2469,7 @@ function renderTeam(){
             <td><div style="display:flex;flex-direction:column;gap:3px;min-width:210px;">${DEPARTMENTS.map(d=>`<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin:0;font-weight:400;"><input type="checkbox" data-extra-dept="${esc(d)}" ${(p.extraDepartments||[]).includes(d)?'checked':''} style="width:auto;margin:0;">${esc(d)}</label>`).join('')}</div></td>
             <td><div style="display:flex;flex-direction:column;gap:3px;min-width:170px;max-height:112px;overflow-y:auto;">${[...state.principals].sort((a,b)=>a.name.localeCompare(b.name)).map(pr=>`<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin:0;font-weight:400;"><input type="checkbox" data-extra-principal="${pr.id}" ${(p.extraPrincipals||[]).includes(pr.id)?'checked':''} style="width:auto;margin:0;">${esc(pr.name)}</label>`).join('')}</div></td>
             <td><select data-field="role" style="min-width:110px;">${ROLES.map(r=>`<option value="${r.id}" ${r.id===p.role?'selected':''}>${r.label}</option>`).join('')}</select>
+              ${state.quotesReady ? `<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin:8px 0 0;font-weight:400;"><input type="checkbox" data-quote-approver ${p.quoteApprover?'checked':''} style="width:auto;margin:0;">Approves quotations</label>` : ''}
               <div style="font-size:11.5px;color:var(--text-muted);margin:8px 0 3px;">Reports to</div>
               <select data-field="reportsTo" style="min-width:110px;"><option value="">—</option>${state.profiles.filter(x=>x.id!==p.id && ['supervisor','manager'].includes(x.role)).map(x=>`<option value="${x.id}" ${x.id===p.reportsTo?'selected':''}>${esc(x.fullName)}</option>`).join('')}</select></td>
             <td onclick="event.stopPropagation()"><button class="btn btn-sm" data-action="save-team-member" data-id="${p.id}">Save</button></td>
@@ -2103,6 +2495,7 @@ function renderModal(){
   if(type==='contact-form') return renderContactForm();
   if(type==='opportunity-form') return renderOpportunityForm();
   if(type==='task-form') return renderTaskForm();
+  if(type==='quote-form') return renderQuoteForm();
   if(type==='alerts') return renderAlerts();
   if(type==='merge') return renderMerge();
   if(type==='change-password') return renderChangePassword();
@@ -2413,6 +2806,7 @@ function renderOpportunityForm(){
       <div class="field"><label>Notes</label><textarea name="notes" rows="3">${esc(o.notes)}</textarea></div>
     </form>
 
+    ${renderOppQuotes(editing)}
     ${renderAttachments(editing, isOrder)}
     ${editing ? `
     <div class="form-section-title">Log an Activity</div>
@@ -2447,6 +2841,7 @@ function attachGlobalHandlers(){
     const off = box.classList.toggle('is-collapsed');
     if(off) collapsedSections.add(el.dataset.key); else collapsedSections.delete(el.dataset.key);
   });
+  attachQuoteHandlers();
   bind('toggle-nav', ()=>{ navOpen = !navOpen; render(); });
   bind('close-nav', ()=>{ navOpen = false; render(); });
   app.querySelectorAll('[data-action="search"]').forEach(el=>{ el.addEventListener('input', ()=>{ searchQuery = el.value; render(); restoreFocus(el); }); });
@@ -2510,6 +2905,7 @@ function attachGlobalHandlers(){
       {name:'Contacts', headers:['Name','Email','Phone','Title','Customer','Notes'], rows:state.contacts.map(c=>[c.name,c.email||'',c.phone||'',c.title||'',customerName(c.customerId),c.notes||''])},
       {name:'Tasks', headers:['Task','Due','Done','Notes'], rows:state.tasks.map(t=>[t.title,t.dueDate?fmtDate(t.dueDate):'',t.done?'Yes':'No',t.notes||''])},
       {name:'Activities', headers:['Date','Type','Note','Related Record'], rows:state.activities.map(a=>[fmtDate(a.timestamp),a.type,a.note,a.opportunityId?opportunityLabel(a.opportunityId):''])},
+      {name:'Quotations', headers:['Quote No','Revision','Date','Customer','Customer Ref','Status','Currency','Total','Items','Prepared By'], rows:state.quotations.map(q=>[q.quoteNo, q.revision, fmtDate(q.quoteDate), q.customerName, q.customerRef, (QUOTE_STATUSES[q.status]||{}).label||q.status, q.currency, q.total, q.items.map(i=>i.desc+' x '+i.qty+' @ '+i.price).join('; '), q.createdBy?profileName(q.createdBy):''])},
       {name:'Attachments', headers:['Record','File','Size (KB)','Uploaded','By'], rows:state.files.map(f=>[opportunityLabel(f.opportunityId), f.name, Math.round(f.size/1024), fmtDate(f.createdAt), f.uploadedBy?profileName(f.uploadedBy):''])},
       {name:'Team', headers:['Name','Email','Role','Reports To','Department','Also Covers','Also Sees Principals'], rows:state.profiles.map(p=>[p.fullName,p.email,roleLabel(p.role),p.reportsTo?profileName(p.reportsTo):'',p.department||'',(p.extraDepartments||[]).join(', '),(p.extraPrincipals||[]).map(principalName).join(', ')])},
     ]);
@@ -2674,7 +3070,10 @@ function attachGlobalHandlers(){
       n.readAt = Date.now();
       sb.from('notifications').update({read_at:new Date().toISOString()}).eq('id', n.id).then(()=>{}, ()=>{});
     }
-    if(n.opportunityId && state.opportunities.some(o=>o.id===n.opportunityId)){ modal = {type:'opportunity-form', id:n.opportunityId}; }
+    const quote = n.quotationId && state.quotations.find(q=>q.id===n.quotationId);
+    if(quote){ modal = quoteModal(quote); }
+    else if(n.quotationId){ toast('That quotation is no longer available to you'); }
+    else if(n.opportunityId && state.opportunities.some(o=>o.id===n.opportunityId)){ modal = {type:'opportunity-form', id:n.opportunityId}; }
     else if(n.opportunityId){ toast('That record is no longer available to you'); }
     render();
   });
@@ -2798,7 +3197,10 @@ function attachGlobalHandlers(){
     const extra_departments = [...row.querySelectorAll('[data-extra-dept]')].filter(c=>c.checked).map(c=>c.dataset.extraDept).filter(d=>d!==department);
     const extra_principals = [...row.querySelectorAll('[data-extra-principal]')].filter(c=>c.checked).map(c=>c.dataset.extraPrincipal);
     const reports_to = row.querySelector('[data-field="reportsTo"]').value || null;
-    const {data, error} = await sb.from('profiles').update({department, role, reports_to, extra_departments, extra_principals}).eq('id', id).select().single();
+    const changes = {department, role, reports_to, extra_departments, extra_principals};
+    const approver = row.querySelector('[data-quote-approver]');
+    if(approver) changes.quote_approver = approver.checked;
+    const {data, error} = await sb.from('profiles').update(changes).eq('id', id).select().single();
     if(error){ toast('Error: '+error.message); return; }
     upsertLocal('profiles', mapProfileFromDb(data));
     render(); toast('Team member updated');
