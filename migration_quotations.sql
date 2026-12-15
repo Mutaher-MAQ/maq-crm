@@ -35,6 +35,8 @@ create table if not exists quotations (
   unique (quote_no, revision)
 );
 
+-- the principal's own quotation number for this offer (internal; not printed)
+alter table quotations add column if not exists principal_quote_no text;
 -- markup on the unit cost that gives the unit price (the preparer types the cost)
 alter table quotations add column if not exists margin_pct numeric not null default 23;
 

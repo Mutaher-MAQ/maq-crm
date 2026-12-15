@@ -2082,7 +2082,7 @@ function mapQuoteFromDb(r){
   const day = s => s ? new Date(s+'T00:00:00').getTime() : null;
   return {id:r.id, quoteNo:r.quote_no||'', revision:r.revision||0, opportunityId:r.opportunity_id||'', customerId:r.customer_id||'',
     customerName:r.customer_name||'', customerAddress:r.customer_address||'', contactPerson:r.contact_person||'', contactTitle:r.contact_title||'',
-    contactEmail:r.contact_email||'', contactMobile:r.contact_mobile||'', customerRef:r.customer_ref||'', quoteDate:day(r.quote_date), currency:r.currency||'PKR',
+    contactEmail:r.contact_email||'', contactMobile:r.contact_mobile||'', customerRef:r.customer_ref||'', principalQuoteNo:r.principal_quote_no||'', quoteDate:day(r.quote_date), currency:r.currency||'PKR',
     items:Array.isArray(r.items)?r.items:[], discountPct:Number(r.discount_pct)||0, taxPct:Number(r.tax_pct)||0, marginPct: r.margin_pct==null ? QUOTE_DEFAULT_MARGIN : Number(r.margin_pct), total:Number(r.total)||0,
     manufacturer:r.manufacturer||'', deliveryTime:r.delivery_time||'', paymentTerms:r.payment_terms||'', incoterms:r.incoterms||'', validityDate:day(r.validity_date),
     terms:r.terms||'', preparedName:r.prepared_name||'', preparedTitle:r.prepared_title||'', preparedMobile:r.prepared_mobile||'',
@@ -2112,15 +2112,15 @@ function quoteCalc(items, discountPct, taxPct){
 function quoteRows(){
   const q = searchQuery.toLowerCase();
   return state.quotations.filter(x=>quoteFilter==='all' || (quoteFilter==='draft' ? (x.status==='draft'||x.status==='returned') : x.status===quoteFilter))
-    .filter(x=>!q || [quoteRef(x), x.customerName, x.customerRef, x.items.map(i=>i.desc).join(' ')].join(' ').toLowerCase().includes(q))
+    .filter(x=>!q || [quoteRef(x), x.principalQuoteNo, x.customerName, x.customerRef, x.items.map(i=>i.desc).join(' ')].join(' ').toLowerCase().includes(q))
     .sort((a,b)=>b.createdAt-a.createdAt);
 }
 function quoteListTable(list){
   return `<table>
-    <thead><tr><th>Quote No.</th><th>Date</th><th>Customer</th><th>Item</th><th style="text-align:right;">Total</th><th>Prepared by</th><th>Status</th></tr></thead>
+    <thead><tr><th>MAQ Quote No.</th><th>Principal Quote No.</th><th>Date</th><th>Customer</th><th>Item</th><th style="text-align:right;">Total</th><th>Prepared by</th><th>Status</th></tr></thead>
     <tbody>${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; const first = (x.items[0]&&x.items[0].desc||'').split('\n')[0]; return `
       <tr data-action="open-quote" data-id="${x.id}" style="cursor:pointer;">
-        <td><b>${esc(quoteRef(x))}</b></td><td>${fmtDate(x.quoteDate)}</td><td>${esc(x.customerName||'—')}</td>
+        <td><b>${esc(quoteRef(x))}</b></td><td>${esc(x.principalQuoteNo||'—')}</td><td>${fmtDate(x.quoteDate)}</td><td>${esc(x.customerName||'—')}</td>
         <td style="white-space:normal;min-width:180px;">${esc(first)}${x.items.length>1?` <span class="sub-text">+${x.items.length-1} more</span>`:''}</td>
         <td style="text-align:right;">${esc(x.currency)} ${quoteMoney(x.total)}</td>
         <td>${x.createdBy?esc(profileName(x.createdBy)):'—'}</td><td><span class="badge ${s.badge}">${s.label}</span></td>
@@ -2147,7 +2147,7 @@ function renderOppQuotes(o){
   if(!state.quotesReady || !o || o.pipelineStage==='lead') return '';
   const list = state.quotations.filter(x=>x.opportunityId===o.id).sort((a,b)=>b.createdAt-a.createdAt);
   return `<div class="form-section-title">Quotations</div>
-    ${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; return `<div data-action="open-quote" data-id="${x.id}" style="display:flex;gap:10px;align-items:center;cursor:pointer;padding:6px 0;"><b>${esc(quoteRef(x))}</b><span class="sub-text">${fmtDate(x.quoteDate)} · ${esc(x.currency)} ${quoteMoney(x.total)}</span><span class="badge ${s.badge}" style="margin-left:auto;">${s.label}</span></div>`; }).join('')}
+    ${list.map(x=>{ const s = QUOTE_STATUSES[x.status]||QUOTE_STATUSES.draft; return `<div data-action="open-quote" data-id="${x.id}" style="display:flex;gap:10px;align-items:center;cursor:pointer;padding:6px 0;"><b>${esc(quoteRef(x))}</b><span class="sub-text">${x.principalQuoteNo?'Principal '+esc(x.principalQuoteNo)+' · ':''}${fmtDate(x.quoteDate)} ·${esc(x.currency)} ${quoteMoney(x.total)}</span><span class="badge ${s.badge}" style="margin-left:auto;">${s.label}</span></div>`; }).join('')}
     <button type="button" class="btn btn-secondary btn-sm" data-action="new-quote-for" data-id="${o.id}">+ New quotation</button>`;
 }
 // A quotation always belongs to an RFQ: pick from the RFQs you can see
@@ -2220,7 +2220,7 @@ function renderQuoteForm(){
         <div class="field"><label>Customer *</label><select name="customerId" data-action="quote-customer">${customerOptions(d.customerId)}</select></div>
         ${field('Customer Ref # (their RFQ)', 'customerRef', d.customerRef)}
       </div>
-      <div class="field-row">${field('Quote Offer # *', 'quoteNo', d.quoteNo, `placeholder="e.g. ${String(new Date().getFullYear()).slice(2)}/5346/DN" ${q&&q.revision?'readonly':''}`)}${dateField('Quote Date *', 'quoteDate', d.quoteDate)}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;">${field('MAQ Quote Offer # *', 'quoteNo', d.quoteNo, `placeholder="e.g. ${String(new Date().getFullYear()).slice(2)}/5346/DN" ${q&&q.revision?'readonly':''}`)}${field('Principal Quotation #', 'principalQuoteNo', d.principalQuoteNo, 'placeholder="Their quote number"')}${dateField('Quote Date *', 'quoteDate', d.quoteDate)}</div>
       <div class="field"><label>Customer Address</label><textarea name="customerAddress" rows="2">${esc(d.customerAddress)}</textarea></div>
       <div class="field-row">${field('Contact Person', 'contactPerson', d.contactPerson)}${field('Designation', 'contactTitle', d.contactTitle)}</div>
       <div class="field-row">${field('Contact Email', 'contactEmail', d.contactEmail)}${field('Contact Mobile', 'contactMobile', d.contactMobile)}</div>
@@ -2293,7 +2293,7 @@ function readQuoteForm(){
   const t = quoteCalc(items, text('discountPct'), text('taxPct'));
   const cust = state.customers.find(c=>c.id===text('customerId'));
   return {opportunity_id: text('opportunityId') || null, customer_id: cust?cust.id:null, customer_name: cust?cust.name:'', customer_address:text('customerAddress'), contact_person:text('contactPerson'),
-    contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'),
+    contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'), principal_quote_no:text('principalQuoteNo'),
     quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency:'PKR', items, margin_pct:Number(text('marginPct'))||0, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
     manufacturer:text('manufacturer'), delivery_time:text('deliveryTime'), payment_terms:text('paymentTerms'), incoterms:text('incoterms'), validity_date:dmyToIso(text('validityDate')),
     terms:text('terms'), prepared_name:text('preparedName'), prepared_title:text('preparedTitle'), prepared_mobile:text('preparedMobile')};
@@ -2359,7 +2359,7 @@ async function reviseQuote(){
   const day = ts => ts ? dmyToIso(fmtDate(ts)) : null;
   const {data, error} = await sb.from('quotations').insert({quote_no:q.quoteNo, revision, opportunity_id:q.opportunityId||null, customer_id:q.customerId||null,
     customer_name:q.customerName, customer_address:q.customerAddress, contact_person:q.contactPerson, contact_title:q.contactTitle, contact_email:q.contactEmail,
-    contact_mobile:q.contactMobile, customer_ref:q.customerRef, quote_date:day(Date.now()), currency:q.currency, items:q.items, margin_pct:q.marginPct, discount_pct:q.discountPct, tax_pct:q.taxPct,
+    contact_mobile:q.contactMobile, customer_ref:q.customerRef, principal_quote_no:q.principalQuoteNo, quote_date:day(Date.now()), currency:q.currency, items:q.items, margin_pct:q.marginPct, discount_pct:q.discountPct, tax_pct:q.taxPct,
     total:q.total, manufacturer:q.manufacturer, delivery_time:q.deliveryTime, payment_terms:q.paymentTerms, incoterms:q.incoterms, validity_date:null, terms:q.terms,
     prepared_name:q.preparedName, prepared_title:q.preparedTitle, prepared_mobile:q.preparedMobile, status:'draft'}).select().single();
   if(error){ quoteError(error); return; }
@@ -2937,7 +2937,7 @@ function attachGlobalHandlers(){
       {name:'Contacts', headers:['Name','Email','Phone','Title','Customer','Notes'], rows:state.contacts.map(c=>[c.name,c.email||'',c.phone||'',c.title||'',customerName(c.customerId),c.notes||''])},
       {name:'Tasks', headers:['Task','Due','Done','Notes'], rows:state.tasks.map(t=>[t.title,t.dueDate?fmtDate(t.dueDate):'',t.done?'Yes':'No',t.notes||''])},
       {name:'Activities', headers:['Date','Type','Note','Related Record'], rows:state.activities.map(a=>[fmtDate(a.timestamp),a.type,a.note,a.opportunityId?opportunityLabel(a.opportunityId):''])},
-      {name:'Quotations', headers:['Quote No','Revision','Date','Customer','Customer Ref','Status','Currency','Total','Items','Prepared By'], rows:state.quotations.map(q=>[q.quoteNo, q.revision, fmtDate(q.quoteDate), q.customerName, q.customerRef, (QUOTE_STATUSES[q.status]||{}).label||q.status, q.currency, q.total, q.items.map(i=>i.desc+' x '+i.qty+' @ '+i.price).join('; '), q.createdBy?profileName(q.createdBy):''])},
+      {name:'Quotations', headers:['MAQ Quote No','Principal Quote No','Revision','Date','Customer','Customer Ref','Status','Currency','Total','Items','Prepared By'], rows:state.quotations.map(q=>[q.quoteNo, q.principalQuoteNo, q.revision, fmtDate(q.quoteDate), q.customerName, q.customerRef, (QUOTE_STATUSES[q.status]||{}).label||q.status, q.currency, q.total, q.items.map(i=>i.desc+' x '+i.qty+' @ '+i.price).join('; '), q.createdBy?profileName(q.createdBy):''])},
       {name:'Attachments', headers:['Record','File','Size (KB)','Uploaded','By'], rows:state.files.map(f=>[opportunityLabel(f.opportunityId), f.name, Math.round(f.size/1024), fmtDate(f.createdAt), f.uploadedBy?profileName(f.uploadedBy):''])},
       {name:'Team', headers:['Name','Email','Role','Reports To','Department','Also Covers','Also Sees Principals'], rows:state.profiles.map(p=>[p.fullName,p.email,roleLabel(p.role),p.reportsTo?profileName(p.reportsTo):'',p.department||'',(p.extraDepartments||[]).join(', '),(p.extraPrincipals||[]).map(principalName).join(', ')])},
     ]);
