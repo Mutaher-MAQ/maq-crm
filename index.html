@@ -498,7 +498,7 @@ function mapOpportunityFromDb(r){
     id:r.id, pipelineStage:r.pipeline_stage||'rfq', department:r.department||'', archived:!!r.archived, archivedAt: r.archived_at ? new Date(r.archived_at).getTime() : null,
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
-    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'',
+    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'', purchasePrice: r.purchase_price==null ? '' : Number(r.purchase_price),
     rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date ? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
@@ -983,8 +983,16 @@ async function buildPanametricsTracker(p){
   a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
   a.download = `PanametricsTracker-${String(now.getDate()).padStart(2,'0')}${MON[now.getMonth()]}${now.getFullYear()}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
-  toast('Exported '+d.rows.length+' row'+(d.rows.length!==1?'s':'')+' in the Panametrics format');
+  toast('Exported '+d.rows.length+' row'+(d.rows.length!==1?'s':'')+' in the Panametrics format'+(d.missing ? '. '+d.missing+' local (PKR) row'+(d.missing!==1?'s have':' has')+' no purchase price, so Amount shows "-"' : ''), d.missing ? 7000 : 2200);
 }
+// Amount column on the tracker. Foreign currency orders go in as they are. Local (PKR) orders are sold at purchase price + margin,
+// so the tracker gets the purchase price typed on the RFQ, never the PKR selling price.
+function pmIsLocal(o){ return o.currency==='PKR'; }
+function pmAmount(o){
+  if(pmIsLocal(o)) return o.purchasePrice ? `PKR ${Number(o.purchasePrice).toLocaleString('en-US')}` : '-';
+  return !o.poValue ? '-' : ((!o.currency || o.currency==='USD') ? Number(o.poValue) : `${o.currency} ${Number(o.poValue).toLocaleString('en-US')}`);
+}
+function pmMissingPurchase(list){ return list.filter(o=>pmIsLocal(o) && o.poValue && !o.purchasePrice).length; }
 // Comment column on the tracker: the notes in black, then the latest update (which the styled export colours red)
 function pmComment(o){ return [o.notes||'', o.latestUpdate||''].filter(Boolean).join('\n'); }
 function panametricsRows(p){
@@ -992,14 +1000,14 @@ function panametricsRows(p){
   const list = [].concat(r.rfqs, r.orders.filter(o=>o.shipmentStatus!=='done'));
   const stageOf = o => o.pipelineStage==='order' ? 'Order Received'
     : (({not_started:'Initial', in_progress:'Quotation Submission', offer_submitted:'Quotation Submitted', awaiting_response:'Quotation Submitted'})[o.rfqStatus] || 'Initial');
-  const amountOf = o => !o.poValue ? '-' : ((!o.currency || o.currency==='USD') ? Number(o.poValue) : `${o.currency} ${Number(o.poValue).toLocaleString('en-US')}`);
+  const amountOf = pmAmount;
   const headers = ['S.No','Client','Industry','Category','Product','Opportunity','Stage','Action Item / Status','Priority','Order expected','Year','Amount\nUSD $','DM No.'];
   const rows = list.map((o,i)=>{
     const c = state.customers.find(x=>x.id===o.customerId);
     return [i+1, c?c.name:'', o.industry||(c&&c.industry)||'', o.category||'', o.itemProduct||'', o.projectName||'', stageOf(o), pmComment(o),
       (PRIORITIES.find(x=>x.id===o.priority)||{}).label||'', o.expectedQuarter||'', o.expectedYear||'', amountOf(o), ''];
   });
-  return {headers, rows, isOrder: list.map(o=>o.pipelineStage==='order'), parts: list.map(o=>({base:o.notes||'', red:o.latestUpdate||''}))};
+  return {headers, rows, missing: pmMissingPurchase(list), isOrder: list.map(o=>o.pipelineStage==='order'), parts: list.map(o=>({base:o.notes||'', red:o.latestUpdate||''}))};
 }
 function buildPanametricsPlain(p){
   const r = principalRecords(p.id);
@@ -1009,7 +1017,7 @@ function buildPanametricsPlain(p){
     if(o.pipelineStage==='order') return 'Order Received';
     return ({not_started:'Initial', in_progress:'Quotation Submission', offer_submitted:'Quotation Submitted', awaiting_response:'Quotation Submitted'})[o.rfqStatus] || 'Initial';
   };
-  const amountOf = o => !o.poValue ? '-' : ((!o.currency || o.currency==='USD') ? Number(o.poValue) : `${o.currency} ${Number(o.poValue).toLocaleString('en-US')}`);
+  const amountOf = pmAmount;
   const customer = o => state.customers.find(c=>c.id===o.customerId);
   const now = new Date();
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -1029,7 +1037,8 @@ function buildPanametricsPlain(p){
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
   XLSX.writeFile(wb, `PanametricsTracker-${String(now.getDate()).padStart(2,'0')}${MON[now.getMonth()]}${now.getFullYear()}.xlsx`);
-  toast('Exported '+list.length+' row'+(list.length!==1?'s':'')+' in the Panametrics format');
+  const miss = pmMissingPurchase(list);
+  toast('Exported '+list.length+' row'+(list.length!==1?'s':'')+' in the Panametrics format'+(miss ? '. '+miss+' local (PKR) row'+(miss!==1?'s have':' has')+' no purchase price, so Amount shows "-"' : ''), miss ? 7000 : 2200);
 }
 function toast(msg, ms=2200){
   const t = document.getElementById('toast');
@@ -2856,6 +2865,7 @@ function renderOpportunityForm(){
           <div class="field"><label>Industry</label><input name="industry" list="pm-industries" placeholder="${esc(((state.customers.find(c=>c.id===o.customerId)||{}).industry)||'Customer industry is used if blank')}" value="${esc(o.industry)}"><datalist id="pm-industries">${[...new Set(state.opportunities.map(x=>x.industry).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
           <div class="field"><label>Category</label><input name="category" list="pm-categories" value="${esc(o.category)}"><datalist id="pm-categories">${[...new Set(state.opportunities.map(x=>x.category).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
         </div>
+        <div class="field"><label>Purchase price (PKR, for local orders only)</label><input name="purchasePrice" type="number" min="0" step="0.01" value="${esc(o.purchasePrice)}" placeholder="Goes on the tracker instead of the PKR selling price"></div>
         <div class="field"><label>Latest update (shown in red on the Panametrics tracker, after the Notes)</label><textarea name="latestUpdate" rows="2">${esc(o.latestUpdate)}</textarea></div>
       </div>`}
       <div class="field"><label>Notes</label><textarea name="notes" rows="3">${esc(o.notes)}</textarea></div>
@@ -3373,6 +3383,7 @@ function attachGlobalHandlers(){
       payload.industry = (fd.get('industry')||'').trim()||null;
       payload.category = (fd.get('category')||'').trim()||null;
       payload.latest_update = (fd.get('latestUpdate')||'').trim()||null;
+      payload.purchase_price = fd.get('purchasePrice') ? Number(fd.get('purchasePrice')) : null;
     }
     if(stage === 'lead'){
       payload.lead_source = fd.get('leadSource')||null;
