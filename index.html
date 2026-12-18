@@ -450,7 +450,7 @@ const PAYMENT_COLUMNS = [
 // Associates don't see the payment side of the business (Payment Tracker, payment status, commission)
 function canSeePayments(){ const me = currentProfile(); return !(me && me.role==='employee'); }
 const DEPARTMENTS = ['Instrumentation & Control','Electrical','Oil & Gas','Exploration & Production','Power & Business Development'];
-const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view all, read-only)'}, {id:'admin', label:'Admin'}];
+const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view own departments, read-only)'}, {id:'admin', label:'Admin'}];
 
 /* ---------------- State ---------------- */
 let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
@@ -482,8 +482,10 @@ function currentProfile(){ return session ? state.profiles.find(p=>p.id===sessio
 function myDepartments(){
   const me = currentProfile();
   if(!me) return [];
-  if(me.role==='admin' || me.role==='director') return DEPARTMENTS;
-  return [...new Set([me.department, ...(me.extraDepartments||[])].filter(Boolean))];
+  const own = [...new Set([me.department, ...(me.extraDepartments||[])].filter(Boolean))];
+  // a director sees the departments set on the Team page; with none set, all of them
+  if(me.role==='admin' || (me.role==='director' && !own.length)) return DEPARTMENTS;
+  return own;
 }
 let deptFilter = '';
 function mapCustomerFromDb(r){ return {id:r.id, name:r.name, industry:r.industry||'', website:r.website||'', notes:r.notes||''}; }
