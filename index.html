@@ -498,7 +498,7 @@ function mapOpportunityFromDb(r){
     id:r.id, pipelineStage:r.pipeline_stage||'rfq', department:r.department||'', archived:!!r.archived, archivedAt: r.archived_at ? new Date(r.archived_at).getTime() : null,
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
-    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'',
+    opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'',
     rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date ? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
@@ -786,6 +786,13 @@ function bvStatusOptions(cur){
     BV_STATUSES.map(([g,l])=>`<optgroup label="${g}">${l.map(s=>`<option value="${esc(s)}" ${s===cur?'selected':''}>${esc(s)}</option>`).join('')}</optgroup>`).join('');
 }
 function principalIsService(pid){ const p = state.principals.find(x=>x.id===pid); return !!p && p.businessType==='service'; }
+// Panametrics RFQs carry Industry, Category and a "latest update" (shown in red on their tracker sheet)
+function principalIsPanametrics(pid){ const p = state.principals.find(x=>x.id===pid); return !!p && /panametrics/i.test(p.name); }
+function isPanametricsOpp(o){
+  if(!o) return false;
+  const ids = o.id ? opportunityPrincipalIds(o.id) : [];
+  return principalIsPanametrics(o.poPrincipalId) || ids.some(principalIsPanametrics);
+}
 function isServiceOpp(o){
   if(!o) return false;
   const ids = o.id ? opportunityPrincipalIds(o.id) : [];
@@ -962,6 +969,10 @@ async function buildPanametricsTracker(p){
       const cell = xr.getCell(ci+1); cell.value = v===''?null:v; cell.border = box(thin);
       cell.font = {name:'Calibri', size: ci===10?16:14};
       cell.alignment = {horizontal: (ci===5||ci===7)?'left':'center', vertical:'middle', wrapText:true};
+      if(ci===7 && d.parts[ri].red){   // black history, then the latest update in red (same as Panametrics' own sheet)
+        const f = {name:'Calibri', size:14}, pt = d.parts[ri];
+        cell.value = {richText: (pt.base ? [{text: pt.base+'\n', font:f}] : []).concat([{text: pt.red, font:Object.assign({color:{argb:'FFFF0000'}}, f)}])};
+      }
       if(d.isOrder[ri]) cell.fill = GREEN;
       if(ci===11 && typeof v==='number') cell.numFmt = ACCOUNTING;
     });
@@ -974,6 +985,8 @@ async function buildPanametricsTracker(p){
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
   toast('Exported '+d.rows.length+' row'+(d.rows.length!==1?'s':'')+' in the Panametrics format');
 }
+// Comment column on the tracker: the notes in black, then the latest update (which the styled export colours red)
+function pmComment(o){ return [o.notes||'', o.latestUpdate||''].filter(Boolean).join('\n'); }
 function panametricsRows(p){
   const r = principalRecords(p.id);
   const list = [].concat(r.rfqs, r.orders.filter(o=>o.shipmentStatus!=='done'));
@@ -983,10 +996,10 @@ function panametricsRows(p){
   const headers = ['S.No','Client','Industry','Category','Product','Opportunity','Stage','Action Item / Status','Priority','Order expected','Year','Amount\nUSD $','DM No.'];
   const rows = list.map((o,i)=>{
     const c = state.customers.find(x=>x.id===o.customerId);
-    return [i+1, c?c.name:'', (c&&c.industry)||'', '', o.itemProduct||'', o.projectName||'', stageOf(o), o.notes||'',
+    return [i+1, c?c.name:'', o.industry||(c&&c.industry)||'', o.category||'', o.itemProduct||'', o.projectName||'', stageOf(o), pmComment(o),
       (PRIORITIES.find(x=>x.id===o.priority)||{}).label||'', o.expectedQuarter||'', o.expectedYear||'', amountOf(o), ''];
   });
-  return {headers, rows, isOrder: list.map(o=>o.pipelineStage==='order')};
+  return {headers, rows, isOrder: list.map(o=>o.pipelineStage==='order'), parts: list.map(o=>({base:o.notes||'', red:o.latestUpdate||''}))};
 }
 function buildPanametricsPlain(p){
   const r = principalRecords(p.id);
@@ -1006,7 +1019,7 @@ function buildPanametricsPlain(p){
   ];
   list.forEach((o,i)=>{
     const c = customer(o);
-    aoa.push([i+1, c?c.name:'', (c&&c.industry)||'', '', o.itemProduct||'', o.projectName||'', stageOf(o), o.notes||'',
+    aoa.push([i+1, c?c.name:'', o.industry||(c&&c.industry)||'', o.category||'', o.itemProduct||'', o.projectName||'', stageOf(o), pmComment(o),
       (PRIORITIES.find(x=>x.id===o.priority)||{}).label||'', o.expectedQuarter||'', o.expectedYear||'', amountOf(o), '']);
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -2837,6 +2850,14 @@ function renderOpportunityForm(){
       </div>` : ''}
       ` : ''}
 
+      ${isLead ? '' : `<div id="pm-fields" style="${(modal.pmForced !== undefined ? modal.pmForced : isPanametricsOpp(editing)) ? '' : 'display:none;'}">
+        <div class="form-section-title">Panametrics tracker</div>
+        <div class="field-row">
+          <div class="field"><label>Industry</label><input name="industry" list="pm-industries" placeholder="${esc(((state.customers.find(c=>c.id===o.customerId)||{}).industry)||'Customer industry is used if blank')}" value="${esc(o.industry)}"><datalist id="pm-industries">${[...new Set(state.opportunities.map(x=>x.industry).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
+          <div class="field"><label>Category</label><input name="category" list="pm-categories" value="${esc(o.category)}"><datalist id="pm-categories">${[...new Set(state.opportunities.map(x=>x.category).filter(Boolean))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('')}</datalist></div>
+        </div>
+        <div class="field"><label>Latest update (shown in red on the Panametrics tracker, after the Notes)</label><textarea name="latestUpdate" rows="2">${esc(o.latestUpdate)}</textarea></div>
+      </div>`}
       <div class="field"><label>Notes</label><textarea name="notes" rows="3">${esc(o.notes)}</textarea></div>
     </form>
 
@@ -3135,6 +3156,9 @@ function attachGlobalHandlers(){
   bind('svc-check', (el)=>{
     const form = el.closest('form'); if(!form || !modal) return;
     const ids = [form.elements.principalIds && form.elements.principalIds.value, form.elements.poPrincipalId && form.elements.poPrincipalId.value].filter(Boolean);
+    const pm = ids.some(principalIsPanametrics);
+    modal.pmForced = pm;
+    const pmBox = form.querySelector('#pm-fields'); if(pmBox) pmBox.style.display = pm ? '' : 'none';
     const svc = ids.some(principalIsService);
     const cur = modal.serviceForced !== undefined ? modal.serviceForced : isServiceOpp(modal.id ? state.opportunities.find(x=>x.id===modal.id) : null);
     if(svc !== cur){ modal.serviceForced = svc; render(); }
@@ -3345,6 +3369,11 @@ function attachGlobalHandlers(){
     };
     if(fd.has('serviceLine')) payload.service_line = (fd.get('serviceLine')||'').trim()||null;   // only present on service principals
     if(fd.has('bvStatus')) payload.bv_status = fd.get('bvStatus')||null;
+    if(fd.has('latestUpdate')){   // Panametrics tracker fields (kept even when hidden)
+      payload.industry = (fd.get('industry')||'').trim()||null;
+      payload.category = (fd.get('category')||'').trim()||null;
+      payload.latest_update = (fd.get('latestUpdate')||'').trim()||null;
+    }
     if(stage === 'lead'){
       payload.lead_source = fd.get('leadSource')||null;
       payload.lead_score = fd.get('leadScore') ? Number(fd.get('leadScore')) : null;
