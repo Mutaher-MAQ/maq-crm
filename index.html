@@ -823,7 +823,7 @@ function exportWorkbook(filename, sheets){
   XLSX.writeFile(wb, filename);
   toast('Exported '+total+' rows in '+sheets.length+' sheets');
 }
-const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job #','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created','Notes'];
+const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job # (assigned by principal)','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created','Notes'];
 const expectedCloseText = o => o.expectedQuarter ? (o.expectedQuarter + (o.expectedYear ? ' '+o.expectedYear : '')) : '';
 function oppExportRow(o){
   const isOrder = o.pipelineStage==='order', isLead = o.pipelineStage==='lead';
@@ -1763,7 +1763,7 @@ function renderOrders(){
           const lc = lcStatusInfo(lcEffective(o)); const sh = deliveryInfo(o);
           return `
           <tr data-action="open-opportunity" data-id="${o.id}">
-            <td><div>${esc(o.itemProduct||o.projectName||'—')}${fzcBadge(o)}${poMissingBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${o.jobNumber?' · Job '+esc(o.jobNumber):''}${fileCount(o.id)}</div></td>
+            <td><div>${esc(o.itemProduct||o.projectName||'—')}${fzcBadge(o)}${poMissingBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${o.jobNumber?' · Principal job '+esc(o.jobNumber):''}${fileCount(o.id)}</div></td>
             <td class="mono">${esc(o.poNumber||'—')}</td>
             <td class="mono">${esc(o.ctrNumber||'—')}</td>
             <td><div class="name-cell">${o.poPrincipalId ? logoChip(principalName(o.poPrincipalId), (state.principals.find(x=>x.id===o.poPrincipalId)||{}).logoUrl, 'sm') : ''}<span>${esc(principalName(o.poPrincipalId))}</span></div></td>
@@ -1803,7 +1803,7 @@ function renderOrdersBoard(rows){
             <div class="kanban-card" draggable="true" data-id="${o.id}" data-action="open-opportunity">
               <div class="kanban-card-title">${esc(customerName(o.customerId))}${fzcBadge(o)}</div>
               <div class="kanban-card-sub">${esc(o.itemProduct||o.projectName||'—')}</div>
-              <div class="kanban-card-sub">PO# ${esc(o.poNumber||'—')}${o.jobNumber?' · Job '+esc(o.jobNumber):''}${fileCount(o.id)}</div>
+              <div class="kanban-card-sub">PO# ${esc(o.poNumber||'—')}${o.jobNumber?' · Principal job '+esc(o.jobNumber):''}${fileCount(o.id)}</div>
               ${poMissing(o).length ? `<div style="margin:2px 0;">${poMissingBadge(o)}</div>` : ''}
               ${o.poValue ? `<div class="kanban-card-title" style="color:var(--primary)">${esc(fmtMoney(o.poValue, o.currency))}</div>` : ''}
               <div class="kanban-card-meta"><span>${o.paymentTerms ? `<span class="badge badge-gray">${esc(o.paymentTerms)}</span>` : '<span class="badge badge-amber">Terms?</span>'}</span><span>${o.assignedTo?esc(profileName(o.assignedTo)):''}</span></div>
@@ -1950,7 +1950,7 @@ function renderPrincipalDetail(){
     ${tile('Orders', r.orders.length, r.orders.some(o=>o.poValue) ? currencyLines(sumByCurrency(r.orders)).join(' · ') : '')}
     ${tile('Archived', r.archived.length)}
   </div>
-  ${section('Orders', r.orders, ['Customer / Item','PO #','Job #','Value','Payment Terms','Payment','Assigned'], o=>`${item(o)}<td class="mono">${esc(o.poNumber||'—')}</td><td class="mono">${esc(o.jobNumber||'—')}</td><td class="num">${money(o)}</td><td>${esc(o.paymentTerms||'—')}</td><td>${canSeePayments()?esc(o.paymentStatus||'—'):'—'}</td>${owner(o)}`)}
+  ${section('Orders', r.orders, ['Customer / Item','PO #','Principal Job #','Value','Payment Terms','Payment','Assigned'], o=>`${item(o)}<td class="mono">${esc(o.poNumber||'—')}</td><td class="mono">${esc(o.jobNumber||'—')}</td><td class="num">${money(o)}</td><td>${esc(o.paymentTerms||'—')}</td><td>${canSeePayments()?esc(o.paymentStatus||'—'):'—'}</td>${owner(o)}`)}
   ${section('Open RFQs', r.rfqs, ['Customer / Item','RFQ #','Status','Offer value','Offer due','Assigned'], o=>`${item(o)}<td class="mono">${esc(o.rfqNumber||'—')}</td><td>${esc((RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||'—')}</td><td class="num">${money(o)}</td><td>${o.dueDate?fmtDate(o.dueDate):'—'}</td>${owner(o)}`)}
   ${section('Leads', r.leads, ['Customer / Item','Status','Source','Assigned'], o=>`${item(o)}<td>${esc((LEAD_COLUMNS.find(c=>c.id===o.leadStatus)||{}).label||'—')}</td><td>${esc(o.leadSource||'—')}</td>${owner(o)}`)}
   ${section('Lost RFQs', r.lost, ['Customer / Item','RFQ #','Offer value','Reason','Assigned'], o=>`${item(o)}<td class="mono">${esc(o.rfqNumber||'—')}</td><td class="num">${money(o)}</td><td>${o.loseReason?esc(o.loseReason):'<span class="sub-text">No reason recorded</span>'}</td>${owner(o)}`)}
@@ -2809,7 +2809,7 @@ function renderOpportunityForm(){
       ${poForced ? `<div class="po-banner"><b>Won!</b> Add the PO details to finish. The fields marked * are required. If you close this now, the order stays flagged "PO details missing" until they are filled in.</div>`
         : (poGaps.length ? `<div class="po-banner">PO details still needed: ${esc(poGaps.join(', '))}</div>` : '')}
       <div class="field-row"><div class="field"><label>CTR #</label><input name="ctrNumber" value="${esc(o.ctrNumber)}"></div><div class="field ${gap('poNumber')}"><label>PO #${star}</label><input name="poNumber" ${req} value="${esc(o.poNumber)}"></div></div>
-      <div class="field-row"><div class="field"><label>Job Number</label><input name="jobNumber" value="${esc(o.jobNumber)}"></div><div class="field"></div></div>
+      <div class="field-row"><div class="field"><label>Job Number (assigned by principal)</label><input name="jobNumber" value="${esc(o.jobNumber)}"></div><div class="field"></div></div>
       <div class="field ${gap('poDate')}"><label>PO Date${star}</label><input name="poDate" type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" ${req} value="${poDateVal}">
         <div class="checkbox-row"><input type="checkbox" name="poDateEstimated" id="poDateEstimated" ${o.poDateEstimated?'checked':''}><label for="poDateEstimated" style="margin:0;">Estimated / expected date</label></div>
       </div>
@@ -2918,7 +2918,7 @@ function attachGlobalHandlers(){
   });
   bind('export-payments', ()=>{
     const rows = state.opportunities.filter(o=>o.pipelineStage==='order' && o.winLose==='won');
-    exportToExcel('payments.xlsx', ['Customer','Item/Product','PO #','CTR #','Job #','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment','Payment Status','Commission Status','Commission Rate','Owner','Department'],
+    exportToExcel('payments.xlsx', ['Customer','Item/Product','PO #','CTR #','Job # (assigned by principal)','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment','Payment Status','Commission Status','Commission Rate','Owner','Department'],
       rows.map(o=>[customerName(o.customerId), o.itemProduct||o.projectName||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', principalName(o.poPrincipalId), o.currency||'', o.poValue||'', o.paymentTerms||'', lcStatusInfo(lcEffective(o)).label, deliveryInfo(o).label, o.paymentStatus||'', o.commissionStatus||'', o.commissionRate??'', o.assignedTo?profileName(o.assignedTo):'', o.department||'']));
   });
   bind('export-tasks', ()=>{
@@ -2976,7 +2976,7 @@ function attachGlobalHandlers(){
   bind('export-orders', ()=>{
     const rows = orderRows();
     exportToExcel('orders.xlsx',
-      ['CRM Ref #','Customer','Item/Product','PO #','CTR #','Job #','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment Status','Payment Status','Assigned To','Department','Notes'],
+      ['CRM Ref #','Customer','Item/Product','PO #','CTR #','Job # (assigned by principal)','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment Status','Payment Status','Assigned To','Department','Notes'],
       rows.map(o=>[o.opportunityNumber||'', customerName(o.customerId), o.itemProduct||o.projectName||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', principalName(o.poPrincipalId), o.currency||'', o.poValue||'', o.paymentTerms||'', lcStatusInfo(lcEffective(o)).label, deliveryInfo(o).label, canSeePayments()?(o.paymentStatus||''):'', o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.notes||''])
     );
   });
