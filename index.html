@@ -398,7 +398,7 @@ function maqLogo(width, extraClass){
 /* ---------------- Reference data (mirrors the ClickUp Sales pipeline) ---------------- */
 const OPPORTUNITY_TYPES = [
   {id:'new', label:'New'}, {id:'replacement', label:'Replacement'}, {id:'upgrade', label:'Upgrade'},
-  {id:'aftersales', label:'Aftersales'}, {id:'services', label:'Services'},
+  {id:'aftersales', label:'Aftersales', retired:true}, {id:'services', label:'Services'},   // retired: no longer offered; kept so old records still show it
 ];
 const PRIORITIES = [
   {id:'urgent', label:'Urgent'}, {id:'high', label:'High'}, {id:'normal', label:'Normal'}, {id:'low', label:'Low'},
@@ -2769,7 +2769,7 @@ function renderOpportunityForm(){
       ` : `
       <div class="form-section-title">RFQ</div>
       <div class="field-row">
-        <div class="field"><label>Opportunity Type</label><select name="opportunityType"><option value="">—</option>${OPPORTUNITY_TYPES.map(t=>`<option value="${t.id}" ${t.id===o.opportunityType?'selected':''}>${t.label}</option>`).join('')}</select></div>
+        <div class="field"><label>Opportunity Type</label><select name="opportunityType"><option value="">—</option>${OPPORTUNITY_TYPES.filter(t=>!t.retired || t.id===o.opportunityType).map(t=>`<option value="${t.id}" ${t.id===o.opportunityType?'selected':''}>${t.label}</option>`).join('')}</select></div>
         <div class="field"><label>CRM Reference Number</label><input value="${esc(o.opportunityNumber||'Assigned when saved')}" readonly style="background:var(--bg,#f4f6fa);color:#5d6b82;"></div>
       </div>
       <div class="field"><label>Principal (OEM)</label><select name="principalIds" data-action="svc-check">${principalOptions(selectedPrincipals[0])}</select></div>
