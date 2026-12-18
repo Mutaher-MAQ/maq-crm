@@ -412,8 +412,8 @@ const PAYMENT_TERMS = ['LC','CAD','Advance','Net 30'];
 const CURRENCIES = ['USD','Euro','PKR','GBP'];
 const LC_STATUSES = [
   {id:'not_applicable', label:'N/A', badge:'badge-gray'},
-  {id:'pending', label:'Pending', badge:'badge-amber'},
-  {id:'done', label:'Done', badge:'badge-green'},
+  {id:'pending', label:'LC pending', badge:'badge-amber'},
+  {id:'done', label:'LC established', badge:'badge-green'},
 ];
 const SIMPLE_STATUSES = [
   {id:'pending', label:'Pending', badge:'badge-amber'},
@@ -1768,7 +1768,7 @@ function renderOrders(){
             <td class="mono">${esc(o.ctrNumber||'—')}</td>
             <td><div class="name-cell">${o.poPrincipalId ? logoChip(principalName(o.poPrincipalId), (state.principals.find(x=>x.id===o.poPrincipalId)||{}).logoUrl, 'sm') : ''}<span>${esc(principalName(o.poPrincipalId))}</span></div></td>
             <td class="num">${o.poValue ? esc(fmtMoney(o.poValue, o.currency)) : '—'}</td>
-            <td>${o.paymentTerms==='LC' ? `<span class="badge badge-gray">LC</span> <span class="badge ${lc.badge}">${lc.id==='done' ? 'LC opened' : 'LC pending'}</span>` : (o.paymentTerms ? `<span class="badge badge-gray">${esc(o.paymentTerms)}</span>` : `<span class="badge badge-amber">Terms?</span>`)}</td>
+            <td>${o.paymentTerms==='LC' ? `<span class="badge badge-gray">LC</span> <span class="badge ${lc.badge}">${lc.id==='done' ? 'LC established' : 'LC pending'}</span>` : (o.paymentTerms ? `<span class="badge badge-gray">${esc(o.paymentTerms)}</span>` : `<span class="badge badge-amber">Terms?</span>`)}</td>
             <td><span class="badge ${sh.badge}">${sh.label}</span></td>
             <td>${o.assignedTo?esc(profileName(o.assignedTo)):'—'}</td>
             <td onclick="event.stopPropagation()" style="white-space:nowrap;"><button class="icon-btn" data-action="archive-opp" data-id="${o.id}" title="Archive: hide from lists and totals (restore any time from the Archived page)" aria-label="Archive">${icon('archive',16)}</button><button class="icon-btn" data-action="delete-opportunity" data-id="${o.id}" title="Delete" aria-label="Delete">${icon('trash',16)}</button></td>
@@ -2822,7 +2822,7 @@ function renderOpportunityForm(){
         <div class="field"><label>PO Principal</label><select name="poPrincipalId" data-action="svc-check">${principalOptions(o.poPrincipalId || (poForced ? selectedPrincipals[0] : ''))}</select></div>
       </div>
       <div class="field-row">
-        ${svc ? '' : `<div class="field" id="lc-field" style="${o.paymentTerms==='LC' ? '' : 'display:none;'}"><label>LC Status</label><select name="lcStatus">${LC_STATUSES.filter(s=>s.id!=='not_applicable').map(s=>`<option value="${s.id}" ${s.id===lcEffective({paymentTerms:'LC',lcStatus:o.lcStatus})?'selected':''}>${s.id==='done' ? 'Opened' : 'Pending'}</option>`).join('')}</select></div>`}
+        ${svc ? '' : `<div class="field" id="lc-field" style="${o.paymentTerms==='LC' ? '' : 'display:none;'}"><label>LC Status</label><select name="lcStatus">${LC_STATUSES.filter(s=>s.id!=='not_applicable').map(s=>`<option value="${s.id}" ${s.id===lcEffective({paymentTerms:'LC',lcStatus:o.lcStatus})?'selected':''}>${s.id==='done' ? 'LC established' : 'LC pending'}</option>`).join('')}</select></div>`}
         <div class="field"><label>${svc?'Service Delivery':'Shipment Status'}</label><select name="shipmentStatus">${(svc?SERVICE_STATUSES:SIMPLE_STATUSES).map(s=>`<option value="${s.id}" ${s.id===o.shipmentStatus?'selected':''}>${s.label}</option>`).join('')}</select></div>
       </div>
 
