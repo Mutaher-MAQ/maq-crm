@@ -776,9 +776,9 @@ const SERVICE_STATUSES = [
 const SERVICE_LINES = ['Certification','Industry','B&I','AFC','Technical Centre','Sustainability','Cybersecurity','Training','Testing & Calibration','Inspection'];
 // Bureau Veritas progress detail, kept alongside the main RFQ status (does not move cards between columns)
 const BV_STATUSES = [
-  ['Open', ['RFQ forwarded to BV','Clarification or site visit pending','Quote submitted to client','Under client evaluation','Following up with client']],
+  ['Open', ['Checking if BV can offer the service','RFQ forwarded to BV','Clarification or site visit pending','Waiting for BV quote','Waiting for management approval','Tender or pre-qualification in progress','Quote submitted to client','Under client evaluation','Following up with client','Revised quote or negotiation','On hold by client']],
   ['Won', ['PO awaited','PO received']],
-  ['Closed', ['Not in BV scope, capability or qualification','Lost on price','BV responded late or not at all','On hold or cancelled by client','Lost to competitor']],
+  ['Closed', ['Not in BV scope, capability or qualification','PEC or registration requirement not met','Technically disqualified','Lost on price','BV responded late or not at all','BV quoted the client directly','Client unhappy with earlier BV service','On hold or cancelled by client','Cancelled or retendered by client','Lost to competitor']],
 ];
 function bvStatusOptions(cur){
   const known = BV_STATUSES.some(([,l])=>l.includes(cur));
@@ -2777,7 +2777,7 @@ function renderOpportunityForm(){
         <div class="field"><label>${svc?'Service / Scope':'Item / Product'}</label><input name="itemProduct" value="${esc(o.itemProduct)}"></div>
       </div>
       ${svc ? `<div class="field"><label>Service Line</label><input name="serviceLine" list="service-lines" placeholder="e.g. Certification, Industry, B&amp;I" value="${esc(o.serviceLine)}"><datalist id="service-lines">${SERVICE_LINES.map(l=>`<option value="${esc(l)}"></option>`).join('')}</datalist></div>
-      ${isLead ? '' : `<div class="field"><label>BV Status</label><select name="bvStatus">${bvStatusOptions(o.bvStatus||'')}</select></div>`}` : ''}
+      ${isLead ? '' : `<div class="field"><label>BV Status *</label><select name="bvStatus" required>${bvStatusOptions(o.bvStatus||'')}</select></div>`}` : ''}
       <div class="field-row">
         <div class="field"><label>Assigned To</label><select name="assignedTo">${profileOptions(o.assignedTo)}</select></div>
         <div class="field"><label>Department</label><select name="department"><option value="">—</option>${DEPARTMENTS.map(d=>`<option value="${d}" ${d===o.department?'selected':''}>${d}</option>`).join('')}</select></div>
