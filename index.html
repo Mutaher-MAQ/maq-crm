@@ -756,6 +756,29 @@ function customerKey(name){
     .filter(w=>w && !stop.has(w)).map(w=>w.length>3 ? w.replace(/s$/,'') : w).join(' ');
 }
 function customerName(id){ const c = state.customers.find(x=>x.id===id); return c? c.name : '—'; }
+// Popups on saving a lead, RFQ or order: `stop` blocks the save, `warn` asks "save anyway?"
+function opportunityChecks(payload, before, stage){
+  const stop = [], warn = [];
+  if(stage==='lead' && payload.pipeline_stage!=='rfq') return {stop, warn};   // a lead is only checked once it qualifies
+  if(!payload.customer_id) stop.push('Choose a customer.');
+  if(!payload.project_name && !payload.item_product) stop.push('Enter what the customer is asking for (Item / Product or Project).');
+  if(stage==='lead') return {stop, warn};
+  if((payload.win_lose==='lost' || payload.rfq_status==='not_interested') && !payload.lose_reason) stop.push('Say why it was lost (Lose Reason).');
+  // Warnings are raised for new or changed values only, so old records do not ask again on every save
+  const changed = (value, old) => !before || (value||'') !== (old||'');
+  const day = ts => dmyToIso(isoDay(ts));
+  const key = v => String(v||'').trim().toLowerCase();
+  const rfqNo = key(payload.rfq_number);
+  if(/\d/.test(rfqNo) && payload.customer_id && (changed(rfqNo, key(before && before.rfqNumber)) || changed(payload.customer_id, before && before.customerId))){
+    const twin = state.opportunities.find(x=>(!before || x.id!==before.id) && x.customerId===payload.customer_id && key(x.rfqNumber)===rfqNo);
+    if(twin) warn.push('Possible duplicate: '+customerName(payload.customer_id)+' already has RFQ # '+payload.rfq_number+(twin.opportunityNumber ? ' ('+twin.opportunityNumber+')' : '')+'.');
+  }
+  if(!before && stage==='rfq' && payload.pipeline_stage==='rfq' && !payload.due_date) warn.push('This new RFQ has no offer due date.');
+  const now = new Date(), today = now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+  if(payload.follow_up_date && payload.follow_up_date < today && changed(payload.follow_up_date, before && day(before.followUpDate))) warn.push('The next follow-up date is in the past.');
+  if(payload.due_date && payload.rfq_date && payload.due_date < payload.rfq_date && (changed(payload.due_date, before && day(before.dueDate)) || changed(payload.rfq_date, before && day(before.rfqDate)))) warn.push('The offer due date is before the RFQ date.');
+  return {stop, warn};
+}
 function principalName(id){ const p = state.principals.find(x=>x.id===id); return p? p.name : '—'; }
 function contactName(id){ const c = state.contacts.find(x=>x.id===id); return c? c.name : '—'; }
 function profileName(id){ const p = state.profiles.find(x=>x.id===id); return p? p.fullName : '—'; }
@@ -3452,6 +3475,9 @@ function attachGlobalHandlers(){
         }
       }
     }
+    const checks = opportunityChecks(payload, id ? state.opportunities.find(x=>x.id===id) : null, stage);
+    if(checks.stop.length){ alert('Please fix before saving:\n\n• '+checks.stop.join('\n• ')); return; }
+    if(checks.warn.length && !confirm('Please check:\n\n• '+checks.warn.join('\n• ')+'\n\nSave anyway?')) return;
     const q = id ? sb.from('opportunities').update(payload).eq('id', id) : sb.from('opportunities').insert(payload);
     const {data, error} = await q.select().single();
     if(error){ toast('Error: '+error.message); return; }
@@ -3509,6 +3535,13 @@ function attachGlobalHandlers(){
       else if(board==='payment' && opp.paymentStatus!==colId){ payload = {payment_status:colId}; }
       else if(board==='orders' && opp.shipmentStatus!==colId){ payload = {shipment_status:colId}; }
       if(!payload) return;
+      // Dragging a card must not skip the popups the form shows
+      if(board==='leads' && colId==='qualified' && (!opp.customerId || !(opp.projectName||opp.itemProduct))){ alert('Open the lead and add the customer and what they are asking for, then qualify it.'); return; }
+      if(payload.win_lose==='lost' && !opp.loseReason){
+        const reason = (prompt('Why was it lost? This is needed to move it to Not Interested.')||'').trim();
+        if(!reason){ alert('Not moved: say why it was lost.'); return; }
+        payload.lose_reason = reason;
+      }
       Object.assign(opp, board==='leads'?{leadStatus:colId}:(board==='rfq'?{rfqStatus:colId}:(board==='orders'?{shipmentStatus:colId}:{paymentStatus:colId})));
       settleCard(dragCardId);
       render();
