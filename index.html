@@ -499,7 +499,8 @@ function mapOpportunityFromDb(r){
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
     opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'', purchasePrice: r.purchase_price==null ? '' : Number(r.purchase_price), purchaseCurrency:r.purchase_currency||'',
-    rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date ? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
+    maqQuoteNumber:r.maq_quote_number||'',
+    rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
     winLose:r.win_lose||'pending', loseReason:r.lose_reason||'',
@@ -1530,7 +1531,7 @@ function fzcSelect(){ return `<select data-action="fzc-filter" title="Filter by 
 function matchesSearch(o){
   if(!passFzc(o)) return false;
   const q = searchQuery.toLowerCase(); if(!q) return true;
-  return [o.projectName, o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, customerName(o.customerId), oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
+  return [o.projectName, o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, o.maqQuoteNumber, customerName(o.customerId), oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
 }
 function listToolbar(board, columns, counts, placeholder, exportAction){
   const cur = listStatus[board];
@@ -2372,7 +2373,7 @@ async function markQuoteSent(){
   if(!confirm('Mark quotation '+quoteRef(q)+' as sent to the customer?' + (o ? ' Its RFQ will show Offer Submitted, value PKR '+quoteMoney(q.total)+'.' : ''))) return;
   if(!await setQuoteStatus('sent')) return;
   if(!o){ toast('Marked as sent'); return; }
-  const {data, error} = await sb.from('opportunities').update({rfq_status:'offer_submitted', po_value:q.total, currency:'PKR'}).eq('id', o.id).select().single();
+  const {data, error} = await sb.from('opportunities').update({rfq_status:'offer_submitted', po_value:q.total, currency:'PKR', maq_quote_number:quoteRef(q)}).eq('id', o.id).select().single();
   if(error){ toast('Marked as sent, but the RFQ could not be updated: '+error.message, 6000); return; }
   upsertLocal('opportunities', mapOpportunityFromDb(data));
   const act = await sb.from('activities').insert({opportunity_id:o.id, type:'note', note:'Quotation '+quoteRef(q)+' sent: PKR '+quoteMoney(q.total)}).select().single();
@@ -2822,7 +2823,8 @@ function renderOpportunityForm(){
         <div class="field"><label>Offer Value</label><input name="offerValue" type="number" min="0" step="0.01" value="${o.poValue?esc(o.poValue):''}"></div>
       </div>` : ''}
       <div class="field"><label>Contact Method</label><input name="contactMethod" value="${esc(o.contactMethod)}"></div>
-      ${!isOrder ? `<div class="field"><label>RFQ Status</label><select name="rfqStatus">${RFQ_COLUMNS.filter(c=>c.id!=='won').map(s=>`<option value="${s.id}" ${s.id===o.rfqStatus?'selected':''}>${s.label}</option>`).join('')}</select></div>` : ''}
+      ${!isOrder ? `<div class="field"><label>RFQ Status</label><select name="rfqStatus" data-action="offer-status">${RFQ_COLUMNS.filter(c=>c.id!=='won').map(s=>`<option value="${s.id}" ${s.id===o.rfqStatus?'selected':''}>${s.label}</option>`).join('')}</select></div>` : ''}
+      <div class="field" id="maq-quote-field" style="${(modal.offerForced !== undefined ? modal.offerForced : (isOrder || o.rfqStatus==='offer_submitted' || !!o.maqQuoteNumber)) ? '' : 'display:none;'}"><label>MAQ Quotation Number</label><input name="maqQuoteNumber" value="${esc(o.maqQuoteNumber)}" placeholder="e.g. ${String(new Date().getFullYear()).slice(2)}/5346/DN"></div>
       <div class="field-row">
         <div class="field"><label>Outcome</label><select name="winLose">${WIN_LOSE.map(w=>`<option value="${w.id}" ${w.id===o.winLose?'selected':''}>${w.label}</option>`).join('')}</select></div>
         <div class="field"><label>Lose Reason (if lost)</label><input name="loseReason" value="${esc(o.loseReason)}"></div>
@@ -3168,8 +3170,15 @@ function attachGlobalHandlers(){
     const field = form.querySelector('#lc-field');
     if(field) field.style.display = form.elements.paymentTerms.value==='LC' ? '' : 'none';
   }, 'change');
+  // RFQ form: the MAQ Quotation Number appears once the offer is submitted (and stays if already filled)
+  bind('offer-status', (el)=>{
+    const form = el.closest('form'); if(!form || !modal) return;
+    const box = form.querySelector('#maq-quote-field'); if(!box) return;
+    modal.offerForced = el.value==='offer_submitted' || !!form.elements.maqQuoteNumber.value.trim();
+    box.style.display = modal.offerForced ? '' : 'none';
+  }, 'change');
   // Picking a service principal (e.g. Bureau Veritas) switches the form to service wording and hides LC.
-  bind('svc-check', (el)=>{
+  bind('svc-check',(el)=>{
     const form = el.closest('form'); if(!form || !modal) return;
     const ids = [form.elements.principalIds && form.elements.principalIds.value, form.elements.poPrincipalId && form.elements.poPrincipalId.value].filter(Boolean);
     const pm = ids.some(principalIsPanametrics);
@@ -3401,6 +3410,7 @@ function attachGlobalHandlers(){
     } else {
       payload.opportunity_type = fd.get('opportunityType')||null;
       payload.rfq_number = fd.get('rfqNumber').trim()||null;
+      payload.maq_quote_number = (fd.get('maqQuoteNumber')||'').trim()||null;
       payload.rfq_date = dmyToIso(fd.get('rfqDate'));
       payload.rfq_date_estimated = fd.get('rfqDateEstimated')==='on';
       payload.oem_reference_number = fd.get('oemReferenceNumber').trim()||null;
