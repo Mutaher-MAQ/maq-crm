@@ -353,6 +353,7 @@ const ICON_PATHS = {
   calendar:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/>',
   note:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   lost:'<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  policies:'<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   archive:'<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
   quote:'<path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-2 2-2-2-2 2-2-2-3 2V4a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
   paperclip:'<path d="M21 11l-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/>',
@@ -455,6 +456,8 @@ const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supe
 /* ---------------- State ---------------- */
 let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
 const FILE_BUCKET = 'po-files', MAX_FILE_BYTES = 10*1024*1024;
+const POLICY_BUCKET = 'policies';
+let policyFiles = null, policyError = '', policyLoading = false;
 function mapFileFromDb(r){ return {id:r.id, opportunityId:r.opportunity_id, name:r.file_name, path:r.storage_path, size:Number(r.size_bytes)||0, type:r.content_type||'', uploadedBy:r.uploaded_by||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()}; }
 function fmtSize(b){ return b>=1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(b/1024))+' KB'; }
 function filesFor(oppId){ return state.files.filter(f=>f.opportunityId===oppId).sort((a,b)=>b.createdAt-a.createdAt); }
@@ -1333,6 +1336,7 @@ function renderSidebar(){
     {id:'principals', icon:'principals', label:'Principals'},
     {id:'contacts', icon:'contacts', label:'Contacts'},
     {id:'tasks', icon:'tasks', label:'Tasks'},
+    {id:'policies', icon:'policies', label:'Policies'},
   ];
   const me = currentProfile();
   const isAdmin = me && me.role === 'admin';
@@ -1376,6 +1380,7 @@ function renderView(){
     case 'contacts': return renderContacts();
     case 'tasks': return renderTasks();
     case 'notifications': return renderNotifications();
+    case 'policies': return renderPolicies();
     case 'team': return renderTeam();
     default: return '';
   }
@@ -2563,6 +2568,54 @@ function renderTeam(){
   `;
 }
 
+/* ---------------- Policies ---------------- */
+// Company policy PDFs. The list is simply the files in the private "policies" bucket
+// (migration_policies.sql), named "<policy no> - <title>.pdf".
+function policyParts(name){
+  const base = name.replace(/\.pdf$/i,'');
+  const m = base.match(/^([A-Za-z]+-\d{4}-\d+)\s*-\s*(.+)$/);
+  return m ? {code:m[1], title:m[2]} : {code:'', title:base};
+}
+async function loadPolicies(){
+  if(policyLoading) return;
+  policyLoading = true; policyError = '';
+  const {data, error} = await sb.storage.from(POLICY_BUCKET).list('', {limit:200, sortBy:{column:'name', order:'asc'}});
+  policyLoading = false;
+  policyFiles = error ? [] : (data||[]).map(f=>f.name).filter(n=>/\.pdf$/i.test(n));
+  policyError = error ? error.message : '';
+  if(view==='policies') render();
+}
+function renderPolicies(){
+  if(policyFiles===null) loadPolicies();
+  const files = policyFiles || [];
+  const admin = isAdmin();
+  const count = policyFiles===null ? 'Loading…' : `${files.length} company polic${files.length===1?'y':'ies'}`;
+  return `
+  <div class="page-header">
+    <div><h1 class="page-title">Policies</h1><div class="page-subtitle">${count}</div></div>
+    ${admin ? `<label class="btn" style="cursor:pointer;margin:0;">Add policy<input type="file" accept=".pdf,application/pdf" multiple data-action="add-policy" style="display:none;"></label>` : ''}
+  </div>
+  ${policyError ? `<div class="auth-error">Could not load the policies: ${esc(policyError)}</div>` : ''}
+  <div class="panel" style="padding:0;overflow-x:auto;">
+    <table>
+      <thead><tr><th>Policy No.</th><th>Policy</th><th></th></tr></thead>
+      <tbody>
+        ${files.map(n=>{ const p = policyParts(n); return `
+          <tr>
+            <td class="sub-text" style="white-space:nowrap;">${esc(p.code)}</td>
+            <td>${esc(p.title)}</td>
+            <td style="text-align:right;white-space:nowrap;">
+              <button class="btn btn-sm" data-action="open-policy" data-name="${esc(n)}">Open</button>
+              <button class="btn btn-sm btn-secondary" data-action="download-policy" data-name="${esc(n)}">Download</button>
+              ${admin ? `<button class="btn btn-sm btn-danger" data-action="delete-policy" data-name="${esc(n)}">Remove</button>` : ''}
+            </td>
+          </tr>`; }).join('') || `<tr><td colspan="3" class="sub-text">${policyFiles===null ? 'Loading…' : 'No policies added yet.'}</td></tr>`}
+      </tbody>
+    </table>
+  </div>
+  `;
+}
+
 /* ---------------- Modals ---------------- */
 const byText = f => (a,b)=>String(f(a)||'').localeCompare(String(f(b)||''), undefined, {sensitivity:'base', numeric:true});
 function customerOptions(selectedId){ return `<option value="">—</option>` + [...state.customers].sort(byText(c=>c.name)).map(c=>`<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.name)}</option>`).join(''); }
@@ -2930,7 +2983,7 @@ function renderOpportunityForm(){
 function attachGlobalHandlers(){
   const app = document.getElementById('app');
 
-  app.querySelectorAll('[data-nav]').forEach(el=>{ el.addEventListener('click', ()=>{ view = el.dataset.nav; searchQuery=''; fzcFilter=''; modal=null; navOpen=false; enterView(); render(); window.scrollTo(0,0); }); });
+  app.querySelectorAll('[data-nav]').forEach(el=>{ el.addEventListener('click', ()=>{ view = el.dataset.nav; searchQuery=''; fzcFilter=''; modal=null; navOpen=false; if(view==='policies') policyFiles = null; enterView(); render(); window.scrollTo(0,0); }); });
   // Collapsible sections animate open/closed in place; the set remembers the choice across redraws
   bind('toggle-section', (el)=>{
     const box = el.closest('.collapsible'); if(!box) return;
@@ -3287,6 +3340,43 @@ function attachGlobalHandlers(){
     const {error} = await sb.from('opportunity_files').delete().eq('id', f.id);
     if(error){ toast('Error: '+error.message); return; }
     removeLocal('files', f.id); render(); toast('File removed');
+  });
+  bind('open-policy', async (el)=>{
+    const w = window.open('', '_blank');  // opened while the click still counts, so it is not blocked
+    const {data, error} = await sb.storage.from(POLICY_BUCKET).createSignedUrl(el.dataset.name, 300);
+    if(error){ if(w) w.close(); toast('Could not open: '+error.message, 4000); return; }
+    if(w){ w.opener = null; w.location.href = data.signedUrl; } else location.href = data.signedUrl;
+  });
+  bind('download-policy', async (el)=>{
+    const name = el.dataset.name;
+    const {data, error} = await sb.storage.from(POLICY_BUCKET).createSignedUrl(name, 60, {download: name});
+    if(error){ toast('Could not download: '+error.message, 4000); return; }
+    const a = document.createElement('a'); a.href = data.signedUrl; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+  });
+  bind('add-policy', async (el)=>{
+    const picked = Array.from(el.files||[]); if(!picked.length) return;
+    let ok = 0; const problems = [];
+    el.disabled = true;
+    for(const file of picked){
+      if(!/\.pdf$/i.test(file.name)){ problems.push(file.name+' is not a PDF'); continue; }
+      if(file.size > MAX_FILE_BYTES){ problems.push(file.name+' is over 10 MB'); continue; }
+      const name = file.name.replace(/[^A-Za-z0-9 ._()&-]+/g,'_');
+      const exists = (policyFiles||[]).includes(name);
+      if(exists && !confirm('"'+name+'" is already on the page. Replace it?')) continue;
+      toast('Uploading '+file.name+'…', 6000);
+      const {error} = await sb.storage.from(POLICY_BUCKET).upload(name, file, {contentType:'application/pdf', upsert:exists});
+      if(error) problems.push(file.name+': '+error.message); else ok++;
+    }
+    policyFiles = null; render();
+    if(problems.length) toast('Not added: '+problems.join('; '), 7000);
+    else if(ok) toast(ok+' polic'+(ok>1?'ies':'y')+' added');
+  }, 'change');
+  bind('delete-policy', async (el)=>{
+    const name = el.dataset.name;
+    if(!confirm('Remove "'+name+'" from the CRM? Staff will no longer see it.')) return;
+    const {data, error} = await sb.storage.from(POLICY_BUCKET).remove([name]);
+    if(error || !(data||[]).length){ toast('Could not remove it'+(error ? ': '+error.message : ''), 4000); return; }
+    policyFiles = null; render(); toast('Policy removed');
   });
   bind('delete-task', async (el)=>{
     const id = el.dataset.id;
