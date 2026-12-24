@@ -502,8 +502,8 @@ function mapOpportunityFromDb(r){
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
     opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'', purchasePrice: r.purchase_price==null ? '' : Number(r.purchase_price), purchaseCurrency:r.purchase_currency||'',
-    maqQuoteNumber:r.maq_quote_number||'',
-    rfqNumber:r.rfq_number||'', rfqDate: r.rfq_date? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
+    maqQuoteNumber:r.maq_quote_number||'', trackerNo:r.tracker_no||null,
+    rfqNumber:r.rfq_number||'',rfqDate: r.rfq_date? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
     winLose:r.win_lose||'pending', loseReason:r.lose_reason||'',
@@ -891,20 +891,23 @@ async function buildBureauVeritasTracker(p){
     if(typeof ExcelJS==='undefined') await loadScriptOnce('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
   }catch(e){ toast('Styled export unavailable offline, try again when connected'); return; }
   const r = principalRecords(p.id);
-  const list = [].concat(r.rfqs, r.lost, r.orders).sort((a,b)=>((a.rfqDate||a.createdAt||0)-(b.rfqDate||b.createdAt||0)));
+  // In tracker serial-number order; anything without a number goes last, by RFQ date
+  const list = [].concat(r.rfqs, r.lost, r.orders).sort((a,b)=>((a.trackerNo||Infinity)-(b.trackerNo||Infinity)) || ((a.rfqDate||a.createdAt||0)-(b.rfqDate||b.createdAt||0)));
+  let lastNo = list.reduce((m,o)=>Math.max(m, o.trackerNo||0), 0);
   const now = new Date();
   const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   const closingOf = o => (o.pipelineStage==='order' || o.winLose==='won') ? 'Won'
     : (o.winLose==='lost' ? (o.rfqStatus==='not_interested' ? 'Closed/Abandon' : 'Closed/Lost')
     : (o.rfqStatus==='not_interested' ? 'Closed/Abandon' : (o.expectedQuarter||'')));
   const valueOf = o => !o.poValue ? 'Pending' : ((!o.currency || o.currency==='Euro') ? Number(o.poValue) : `${o.currency} ${Number(o.poValue).toLocaleString('en-US')}`);
-  const rows = list.map((o,i)=>{
+  const rows = list.map(o=>{
     const notes = o.notes||'';
     const structured = /^Source: BV tracker row/m.test(notes);
     const line = o.serviceLine || (/^Bureau Veritas\s*-\s*(.+)$/i.exec(o.projectName||'')||[])[1] || '';
-    const lastAct = state.activities.filter(a=>a.opportunityId===o.id).sort((a,b)=>b.timestamp-a.timestamp)[0];
+    // "Follow-up done" says nothing about the case, so it does not replace the status text
+    const lastAct = state.activities.filter(a=>a.opportunityId===o.id && !/^follow-up done$/i.test((a.note||'').trim())).sort((a,b)=>b.timestamp-a.timestamp)[0];
     return [
-      i+1, excelDay(o.rfqDate||o.createdAt||Date.now()), customerName(o.customerId)==='—'?'':customerName(o.customerId), o.itemProduct||o.projectName||'',
+      o.trackerNo || ++lastNo,excelDay(o.rfqDate||o.createdAt||Date.now()), customerName(o.customerId)==='—'?'':customerName(o.customerId), o.itemProduct||o.projectName||'',
       o.oemReferenceNumber||'Pending', noteField(notes,'BV opportunity #')||'Pending', valueOf(o), line,
       structured ? noteField(notes,'BV comments') : notes,
       noteField(notes,'BV contact'), noteField(notes,'In BV Salesforce')||'No', closingOf(o),
@@ -1556,10 +1559,17 @@ function fzcBadge(o){ return o.maqintFzc ? ' <span class="badge badge-purple" ti
 let fzcFilter = '';
 function passFzc(o){ return !fzcFilter || (fzcFilter==='fzc' ? !!o.maqintFzc : !o.maqintFzc); }
 function fzcSelect(){ return `<select data-action="fzc-filter" title="Filter by company" style="width:auto;min-width:170px;"><option value="">All companies</option><option value="fzc" ${fzcFilter==='fzc'?'selected':''}>MAQINT FZC only</option><option value="local" ${fzcFilter==='local'?'selected':''}>Excluding MAQINT FZC</option></select>`; }
+// Serial number (same as the principal's tracker) and RFQ date, shown under a record's name in lists
+function trackerLine(o, cls){
+  const parts = [];
+  if(o.trackerNo) parts.push('S.No '+o.trackerNo);
+  if(o.rfqDate) parts.push('RFQ date '+fmtDate(o.rfqDate)+(o.rfqDateEstimated?' (est.)':''));
+  return parts.length ? `<div class="${cls||'sub-text'}">${parts.join(' · ')}</div>` : '';
+}
 function matchesSearch(o){
   if(!passFzc(o)) return false;
   const q = searchQuery.toLowerCase(); if(!q) return true;
-  return [o.projectName, o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, o.maqQuoteNumber, customerName(o.customerId), oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
+  return [o.trackerNo?'S.No '+o.trackerNo:'', o.projectName,o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, o.maqQuoteNumber, customerName(o.customerId), oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
 }
 function listToolbar(board, columns, counts, placeholder, exportAction){
   const cur = listStatus[board];
@@ -1608,7 +1618,7 @@ function renderRfqList(rfqs){
       <tbody>
         ${rows.length ? rows.map(o=>{ const f = followUpInfo(o); return `
           <tr data-action="open-opportunity" data-id="${o.id}">
-            <td><div>${esc(o.projectName||o.itemProduct||'Untitled')}${fzcBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${fileCount(o.id)}</div></td>
+            <td><div>${esc(o.projectName||o.itemProduct||'Untitled')}${fzcBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${fileCount(o.id)}</div>${trackerLine(o)}</td>
             <td class="mono">${esc(o.rfqNumber||'—')}</td>
             <td>${esc(oppPrincipalNames(o)||'—')}</td>
             <td>${stage(o)}${o.bvStatus?`<div class="sub-text">${esc(o.bvStatus)}</div>`:''}</td>
@@ -1672,6 +1682,7 @@ function renderOpportunities(){
               <div class="kanban-card-title">${esc(o.projectName||o.itemProduct||'Untitled')}${fzcBadge(o)}</div>
               <div class="kanban-card-sub">${esc(customerName(o.customerId))} · RFQ# ${esc(o.rfqNumber||'—')}${fileCount(o.id)}</div>
               ${o.opportunityNumber ? `<div class="kanban-card-sub mono">${esc(o.opportunityNumber)}</div>` : ''}
+              ${trackerLine(o,'kanban-card-sub')}
               ${o.poValue ? `<div class="kanban-card-sub" style="font-weight:600;color:var(--primary);">${esc(fmtMoney(o.poValue, o.currency))}</div>` : ''}
               <div class="kanban-card-meta"><span class="badge ${priorityBadge(o.priority)}">${priorityLabel(o.priority)}</span><span>${o.assignedTo?esc(profileName(o.assignedTo)):''}</span></div>
               ${o.bvStatus ? `<div class="kanban-card-meta" style="margin-top:6px;"><span class="badge badge-blue">${esc(o.bvStatus)}</span></div>` : ''}
@@ -1689,7 +1700,7 @@ function renderOpportunities(){
 function lostRows(){
   const q = searchQuery.toLowerCase();
   return state.opportunities.filter(o => o.pipelineStage==='rfq' && (o.winLose==='lost' || o.rfqStatus==='not_interested') && (
-    !q || (o.projectName||'').toLowerCase().includes(q) || (o.itemProduct||'').toLowerCase().includes(q) ||
+    !q || (o.projectName||'').toLowerCase().includes(q) || (o.itemProduct||'').toLowerCase().includes(q) || (o.trackerNo?'s.no '+o.trackerNo:'').includes(q) ||
     (o.rfqNumber||'').toLowerCase().includes(q) || (o.loseReason||'').toLowerCase().includes(q) || customerName(o.customerId).toLowerCase().includes(q)
   )).sort((a,b)=>b.createdAt-a.createdAt);
 }
@@ -1708,7 +1719,7 @@ function renderLost(){
       <tbody>
         ${rows.length ? rows.map(o=>`
           <tr data-action="open-opportunity" data-id="${o.id}">
-            <td><div>${esc(o.itemProduct||o.projectName||'—')}</div><div class="sub-text">${esc(customerName(o.customerId))}</div></td>
+            <td><div>${esc(o.itemProduct||o.projectName||'—')}</div><div class="sub-text">${esc(customerName(o.customerId))}</div>${trackerLine(o)}</td>
             <td class="mono">${esc(o.rfqNumber||'—')}</td>
             <td>${esc(oppPrincipalNames(o)||'—')}</td>
             <td class="num">${o.poValue ? esc(fmtMoney(o.poValue, o.currency)) : '—'}</td>
@@ -1817,7 +1828,7 @@ function renderOrders(){
           const lc = lcStatusInfo(lcEffective(o)); const sh = deliveryInfo(o);
           return `
           <tr data-action="open-opportunity" data-id="${o.id}">
-            <td><div>${esc(o.itemProduct||o.projectName||'—')}${fzcBadge(o)}${poMissingBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${o.jobNumber?' · Principal job '+esc(o.jobNumber):''}${fileCount(o.id)}</div></td>
+            <td><div>${esc(o.itemProduct||o.projectName||'—')}${fzcBadge(o)}${poMissingBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${o.jobNumber?' · Principal job '+esc(o.jobNumber):''}${fileCount(o.id)}</div>${trackerLine(o)}</td>
             <td class="mono">${esc(o.poNumber||'—')}</td>
             <td class="mono">${esc(o.ctrNumber||'—')}</td>
             <td><div class="name-cell">${o.poPrincipalId ? logoChip(principalName(o.poPrincipalId), (state.principals.find(x=>x.id===o.poPrincipalId)||{}).logoUrl, 'sm') : ''}<span>${esc(principalName(o.poPrincipalId))}</span></div></td>
@@ -1988,7 +1999,7 @@ function renderPrincipalDetail(){
       <table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
       <tbody>${list.length ? list.map(o=>`<tr ${openable?`data-action="open-opportunity" data-id="${o.id}"`:''}>${rowFn(o)}</tr>`).join('') : `<tr class="empty-row"><td colspan="${head.length}">None</td></tr>`}</tbody></table>
     </div>`, 'collapsible-h3', 'display:flex;align-items:center;gap:8px;margin:22px 0 8px;');
-  const item = o => `<td><div>${esc(o.itemProduct||o.projectName||'—')}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}</div></td>`;
+  const item = o => `<td><div>${esc(o.itemProduct||o.projectName||'—')}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}</div>${trackerLine(o)}</td>`;
   const owner = o => `<td>${o.assignedTo?esc(profileName(o.assignedTo)):'—'}<div class="sub-text">${esc(o.department||'')}</div></td>`;
   return `
   <div class="page-header">
