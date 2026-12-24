@@ -152,6 +152,11 @@
   /* Dashboard has five cards: three above two on a laptop, one row on a wide screen */
   @media (min-width:1101px) and (max-width:1499px){ .stat-grid.five{grid-template-columns:repeat(6,1fr);} .stat-grid.five > .stat-card{grid-column:span 2;} .stat-grid.five > .stat-card:nth-child(n+4){grid-column:span 3;} }
   @media (min-width:1500px){ .stat-grid.five{grid-template-columns:repeat(5,minmax(0,1fr));} }
+  .stat-card.is-link{cursor:pointer;transition:border-color .15s, box-shadow .15s;}
+  .stat-card.is-link::after{content:'View list \2192';font-size:12.5px;font-weight:600;color:var(--primary);}
+  .stat-card.is-link:hover,.stat-card.is-link:focus-visible{border-color:var(--primary);box-shadow:0 6px 18px rgba(31,56,100,.14);}
+  .bar-row.is-link{cursor:pointer;border-radius:8px;}
+  .bar-row.is-link:hover .bar-label,.bar-row.is-link:focus-visible .bar-label{color:var(--primary);text-decoration:underline;}
   .stat-top{display:flex;align-items:center;justify-content:space-between;gap:10px;}
   .stat-label{font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.06em;}
   .stat-icon{width:34px;height:34px;border-radius:10px;display:inline-grid;place-items:center;background:var(--primary-soft);color:var(--primary);flex-shrink:0;}
@@ -1399,8 +1404,8 @@ function renderDashboard(){
   const leads = state.opportunities.filter(o=>o.pipelineStage==='lead');
   const openLeads = leads.filter(o=>!['not_qualified','not_now'].includes(o.leadStatus));
   const rfqs = state.opportunities.filter(o=>o.pipelineStage==='rfq');
-  const openRfqs = rfqs.filter(o=>o.winLose==='pending');
-  const won = state.opportunities.filter(o=>o.winLose==='won');
+  const openRfqs = state.opportunities.filter(o=>inHistoryTab(o, 'open'));
+  const won = state.opportunities.filter(o=>inHistoryTab(o, 'won'));
   const lost = state.opportunities.filter(o=>o.winLose==='lost');
   const wonByCurrency = sumByCurrency(won);
   const orders = state.opportunities.filter(o=>o.pipelineStage==='order');
@@ -1411,7 +1416,7 @@ function renderDashboard(){
   // The sales team (Associates) don't see payments: show lost RFQs instead.
   const lostByCurrency = sumByCurrency(lost);
   // Quotes submitted and still waiting for the customer (RFQs at "Offer Submitted")
-  const quoted = openRfqs.filter(o=>o.rfqStatus==='offer_submitted');
+  const quoted = state.opportunities.filter(o=>inHistoryTab(o, 'quoted'));
   const quotedNoValue = quoted.filter(o=>!o.poValue).length;
 
   const openTasks = state.tasks.filter(t=>!t.done);
@@ -1424,27 +1429,27 @@ function renderDashboard(){
   const showPayment = canSeePayments();
   const maxCount = Math.max(1, openLeads.length, openRfqs.length, orders.length, lost.length);
   const funnelBars = [
-    {label:'Leads', count:openLeads.length, color:'#3bc1eb'},
-    {label:'Open RFQs', count:openRfqs.length, color:'#2a5fc4'},
-    {label:'Orders', count:orders.length, color:'#1f3864'},
-    {label:'Lost RFQs', count:lost.length, color:'#d64545'},
+    {label:'Leads', nav:'leads', count:openLeads.length, color:'#3bc1eb'},
+    {label:'Open RFQs', nav:'all', filter:'open', count:openRfqs.length, color:'#2a5fc4'},
+    {label:'Orders', nav:'orders', count:orders.length, color:'#1f3864'},
+    {label:'Lost RFQs', nav:'lost', count:lost.length, color:'#d64545'},
   ];
 
   return `
   <div class="page-header"><div><h1 class="page-title">Dashboard</h1><div class="page-subtitle">${showPayment ? 'Leads → RFQ → Order → Payment, at a glance' : 'Leads → RFQ → Order, at a glance'}</div></div><div class="header-actions">${myAlerts().total ? `<button class="btn btn-secondary" data-action="show-alerts">🔔 ${myAlerts().total} need attention</button>` : ''}${(currentProfile()||{}).role==='admin' ? `<button class="btn btn-secondary" data-action="export-backup" title="One Excel file with every record: opportunities, customers, principals, contacts, tasks, activities and team">${icon('download',15)} Download full backup</button>` : ''}</div></div>
 
   <div class="stat-grid five">
-    <div class="stat-card"><div class="stat-top"><span class="stat-label">Open Leads</span><span class="stat-icon">${icon('leads',18)}</span></div><div class="stat-value">${openLeads.length}</div><div class="stat-sub">${leads.length} total</div><div class="stat-meter" title="Open vs closed leads"><i style="flex:${openLeads.length};background:var(--accent)"></i><i style="flex:${Math.max(0,leads.length-openLeads.length)};background:var(--border-strong)"></i></div></div>
-    <div class="stat-card"><div class="stat-top"><span class="stat-label">Open RFQs</span><span class="stat-icon cyan">${icon('rfq',18)}</span></div><div class="stat-value">${openRfqs.length}</div><div class="stat-sub">${won.length} won · ${lost.length} lost</div><div class="stat-meter" title="Open / won / lost"><i style="flex:${openRfqs.length};background:var(--blue)"></i><i style="flex:${won.length};background:var(--green)"></i><i style="flex:${lost.length};background:var(--red)"></i></div></div>
-    <div class="stat-card"><div class="stat-top"><span class="stat-label">Quotes Submitted</span><span class="stat-icon amber">${icon('quote',18)}</span></div>${curRows(sumByCurrency(quoted))}<div class="stat-sub">${quoted.length} quote${quoted.length!==1?'s':''} awaiting reply${quotedNoValue?` · ${quotedNoValue} with no value`:''}</div></div>
-    <div class="stat-card"><div class="stat-top"><span class="stat-label">Won Value</span><span class="stat-icon green">${icon('check',18)}</span></div>${curRows(wonByCurrency)}<div class="stat-sub">${won.length} order${won.length!==1?'s':''}</div></div>
-    <div class="stat-card"><div class="stat-top"><span class="stat-label">Lost RFQs</span><span class="stat-icon red">${icon('lost',18)}</span></div>${curRows(lostByCurrency)}<div class="stat-sub">${lost.length} RFQ${lost.length!==1?'s':''} lost</div></div>
+    <div class="stat-card is-link" data-nav="leads" data-filter="" role="link" tabindex="0" title="Show the list"><div class="stat-top"><span class="stat-label">Open Leads</span><span class="stat-icon">${icon('leads',18)}</span></div><div class="stat-value">${openLeads.length}</div><div class="stat-sub">${leads.length} total</div><div class="stat-meter" title="Open vs closed leads"><i style="flex:${openLeads.length};background:var(--accent)"></i><i style="flex:${Math.max(0,leads.length-openLeads.length)};background:var(--border-strong)"></i></div></div>
+    <div class="stat-card is-link" data-nav="all" data-filter="open" role="link" tabindex="0" title="Show the list"><div class="stat-top"><span class="stat-label">Open RFQs</span><span class="stat-icon cyan">${icon('rfq',18)}</span></div><div class="stat-value">${openRfqs.length}</div><div class="stat-sub">${won.length} won · ${lost.length} lost</div><div class="stat-meter" title="Open / won / lost"><i style="flex:${openRfqs.length};background:var(--blue)"></i><i style="flex:${won.length};background:var(--green)"></i><i style="flex:${lost.length};background:var(--red)"></i></div></div>
+    <div class="stat-card is-link" data-nav="all" data-filter="quoted" role="link" tabindex="0" title="Show the list"><div class="stat-top"><span class="stat-label">Quotes Submitted</span><span class="stat-icon amber">${icon('quote',18)}</span></div>${curRows(sumByCurrency(quoted))}<div class="stat-sub">${quoted.length} quote${quoted.length!==1?'s':''} awaiting reply${quotedNoValue?` · ${quotedNoValue} with no value`:''}</div></div>
+    <div class="stat-card is-link" data-nav="orders" data-filter="" role="link" tabindex="0" title="Show the list"><div class="stat-top"><span class="stat-label">Won Value</span><span class="stat-icon green">${icon('check',18)}</span></div>${curRows(wonByCurrency)}<div class="stat-sub">${won.length} order${won.length!==1?'s':''}</div></div>
+    <div class="stat-card is-link" data-nav="lost" data-filter="" role="link" tabindex="0" title="Show the list"><div class="stat-top"><span class="stat-label">Lost RFQs</span><span class="stat-icon red">${icon('lost',18)}</span></div>${curRows(lostByCurrency)}<div class="stat-sub">${lost.length} RFQ${lost.length!==1?'s':''} lost</div></div>
   </div>
 
   <div class="dash-grid">
     <div class="panel">
       <div class="panel-title">Pipeline Funnel</div>
-      ${funnelBars.map(b=>`<div class="bar-row"><div class="bar-label">${b.label}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.count/maxCount)*100)}%;background:${b.color}"></div></div><div class="bar-value">${b.count}</div></div>`).join('')}
+      ${funnelBars.map(b=>`<div class="bar-row is-link" data-nav="${b.nav}" data-filter="${b.filter||''}" role="link" tabindex="0" title="Show ${b.label}"><div class="bar-label">${b.label}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.count/maxCount)*100)}%;background:${b.color}"></div></div><div class="bar-value">${b.count}</div></div>`).join('')}
       <div class="panel-title" style="margin-top:22px;">Follow-Ups Due ${dueFollowUps.length?`<span class="badge badge-red">${dueFollowUps.length}</span>`:''}</div>
       ${dueFollowUps.length ? dueFollowUps.slice(0,8).map(({o,f})=>`
         <div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
@@ -1670,7 +1675,7 @@ function renderLeads(){
 }
 
 /* ---------------- All: the whole history in one list ---------------- */
-const ALL_TABS = [{id:'open', label:'Open RFQs'}, {id:'won', label:'Won / Orders'}, {id:'lost', label:'Lost'}, {id:'lead', label:'Leads'}];
+const ALL_TABS = [{id:'open', label:'Open RFQs'}, {id:'quoted', label:'Quotes Submitted'}, {id:'won', label:'Won / Orders'}, {id:'lost', label:'Lost'}, {id:'lead', label:'Leads'}];
 function historyKind(o){
   if(o.pipelineStage==='lead') return 'lead';
   if(o.pipelineStage==='order' || o.winLose==='won') return 'won';
@@ -1683,14 +1688,16 @@ function historyStatus(o){
   const c = kind==='lead' ? LEAD_COLUMNS.find(x=>x.id===o.leadStatus) : RFQ_COLUMNS.find(x=>x.id===(o.rfqStatus==='awaiting_response'?'offer_submitted':o.rfqStatus));
   return {label:(kind==='lead'?'Lead: ':'')+(c?c.label:'Open'), badge:kind==='lead'?'badge-gray':'badge-blue'};
 }
+// One rule per tab; the dashboard cards count with the same rules, so a card and its list always agree
+const inHistoryTab = (o, id) => id==='quoted' ? historyKind(o)==='open' && (o.rfqStatus==='offer_submitted' || o.rfqStatus==='awaiting_response') : historyKind(o)===id;
 // Newest first by RFQ date (PO date or date added when there is none), then by serial number
 const historyDate = o => o.rfqDate || o.poDate || o.createdAt || 0;
 function allRows(){
-  return state.opportunities.filter(o=>(!listStatus.all || historyKind(o)===listStatus.all) && matchesSearch(o))
+  return state.opportunities.filter(o=>(!listStatus.all || inHistoryTab(o, listStatus.all)) && matchesSearch(o))
     .sort((a,b)=>historyDate(b)-historyDate(a) || (b.trackerNo||0)-(a.trackerNo||0));
 }
 function renderAll(){
-  const counts = {}; state.opportunities.forEach(o=>{ const k = historyKind(o); counts[k] = (counts[k]||0)+1; });
+  const counts = {}; ALL_TABS.forEach(t=>counts[t.id] = state.opportunities.filter(o=>inHistoryTab(o, t.id)).length);
   const cur = listStatus.all, rows = allRows(), total = state.opportunities.length;
   const tab = (id, label, n) => `<button class="dept-tab ${cur===id?'active':''}" data-action="list-status" data-board="all" data-status="${id}">${label} <span class="count-pill">${n}</span></button>`;
   return `
@@ -1702,18 +1709,19 @@ function renderAll(){
   <div class="toolbar"><div class="search-box"><input type="text" placeholder="Search by customer, item, principal, owner, RFQ # or S.No..." value="${esc(searchQuery)}" data-action="search"></div>${fzcSelect()}</div>
   <div class="panel" style="padding:0;overflow-x:auto;">
     <table>
-      <thead><tr><th>S.No</th><th>RFQ date</th><th>Customer / Item</th><th>Status</th><th>Principal</th><th>Value</th><th>Assigned</th></tr></thead>
+      <thead><tr><th>S.No</th><th>RFQ date</th><th>RFQ due date</th><th>Customer / Item</th><th>Status</th><th>Principal</th><th>Value</th><th>Assigned</th></tr></thead>
       <tbody>
         ${rows.length ? rows.map(o=>{ const s = historyStatus(o); return `
           <tr data-action="open-opportunity" data-id="${o.id}">
             <td class="num">${o.trackerNo||'—'}</td>
             <td class="sub-text" style="white-space:nowrap;">${o.rfqDate ? fmtDate(o.rfqDate)+(o.rfqDateEstimated?' (est.)':'') : '—'}</td>
+            <td class="sub-text" style="white-space:nowrap;">${o.dueDate ? fmtDate(o.dueDate) : '—'}</td>
             <td><div>${esc(o.itemProduct||o.projectName||'Untitled')}${fzcBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${fileCount(o.id)}</div></td>
             <td><span class="badge ${s.badge}" style="white-space:normal;">${esc(s.label)}</span>${o.bvStatus?`<div class="sub-text">${esc(o.bvStatus)}</div>`:''}</td>
             <td>${esc((o.pipelineStage==='order' ? principalName(o.poPrincipalId) : oppPrincipalNames(o))||'—')}</td>
             <td class="num">${o.poValue ? esc(fmtMoney(o.poValue, o.currency)) : '—'}</td>
             <td>${o.assignedTo?esc(profileName(o.assignedTo)):'—'}<div class="sub-text">${esc(o.department||'')}</div></td>
-          </tr>`; }).join('') : `<tr class="empty-row"><td colspan="7">${searchQuery||cur ? 'Nothing matches.' : 'No records yet.'}</td></tr>`}
+          </tr>`; }).join('') : `<tr class="empty-row"><td colspan="8">${searchQuery||cur ? 'Nothing matches.' : 'No records yet.'}</td></tr>`}
       </tbody>
     </table>
   </div>`;
@@ -3053,7 +3061,8 @@ function renderOpportunityForm(){
 function attachGlobalHandlers(){
   const app = document.getElementById('app');
 
-  app.querySelectorAll('[data-nav]').forEach(el=>{ el.addEventListener('click', ()=>{ view = el.dataset.nav; searchQuery=''; fzcFilter=''; modal=null; navOpen=false; if(view==='policies') policyFiles = null; enterView(); render(); window.scrollTo(0,0); }); });
+  app.querySelectorAll('[data-nav][tabindex]').forEach(el=>{ el.addEventListener('keydown', e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); el.click(); } }); });
+  app.querySelectorAll('[data-nav]').forEach(el=>{ el.addEventListener('click', ()=>{ view = el.dataset.nav; if(view==='all') listStatus.all = el.dataset.filter || ''; if(view==='orders') deptFilter = ''; searchQuery=''; fzcFilter=''; modal=null; navOpen=false; if(view==='policies') policyFiles = null; enterView(); render(); window.scrollTo(0,0); }); });
   // Collapsible sections animate open/closed in place; the set remembers the choice across redraws
   bind('toggle-section', (el)=>{
     const box = el.closest('.collapsible'); if(!box) return;
