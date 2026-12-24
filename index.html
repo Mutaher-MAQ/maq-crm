@@ -1326,6 +1326,7 @@ function attachSetPasswordHandlers(){
 
 function renderSidebar(){
   const pipelineItems = [
+    {id:'all', icon:'menu', label:'All'},
     {id:'leads', icon:'leads', label:'Leads'},
     {id:'opportunities', icon:'rfq', label:'RFQs / Opportunities'},
     {id:'quotations', icon:'quote', label:'Quotations'},
@@ -1373,6 +1374,7 @@ function renderView(){
     case 'leads': return renderLeads();
     case 'opportunities': return renderOpportunities();
     case 'quotations': return renderQuotations();
+    case 'all': return renderAll();
     case 'lost': return renderLost();
     case 'archived': return canViewArchive() ? renderArchived() : renderDashboard();
     case 'orders': return renderOrders();
@@ -1545,7 +1547,7 @@ function renderAlerts(){
 // Remembered per board in this browser; the board (kanban) stays the default.
 const boardMode = {leads:'board', rfq:'board', orders:'list'};
 try{ Object.assign(boardMode, JSON.parse(localStorage.getItem('maq-board-mode')||'{}')); }catch(e){}
-let listStatus = {leads:'', rfq:''};
+let listStatus = {leads:'', rfq:'', all:''};
 function viewToggle(board){
   const m = boardMode[board];
   return `<div class="view-toggle" role="group" aria-label="View as">
@@ -1658,6 +1660,56 @@ function renderLeads(){
     }).join('')}
   </div>`}
   `;
+}
+
+/* ---------------- All: the whole history in one list ---------------- */
+const ALL_TABS = [{id:'open', label:'Open RFQs'}, {id:'won', label:'Won / Orders'}, {id:'lost', label:'Lost'}, {id:'lead', label:'Leads'}];
+function historyKind(o){
+  if(o.pipelineStage==='lead') return 'lead';
+  if(o.pipelineStage==='order' || o.winLose==='won') return 'won';
+  return (o.winLose==='lost' || o.rfqStatus==='not_interested') ? 'lost' : 'open';
+}
+function historyStatus(o){
+  const kind = historyKind(o);
+  if(kind==='won') return {label:'Won', badge:'badge-green'};
+  if(kind==='lost') return {label:'Lost', badge:'badge-red'};
+  const c = kind==='lead' ? LEAD_COLUMNS.find(x=>x.id===o.leadStatus) : RFQ_COLUMNS.find(x=>x.id===(o.rfqStatus==='awaiting_response'?'offer_submitted':o.rfqStatus));
+  return {label:(kind==='lead'?'Lead: ':'')+(c?c.label:'Open'), badge:kind==='lead'?'badge-gray':'badge-blue'};
+}
+// Newest first by RFQ date (PO date or date added when there is none), then by serial number
+const historyDate = o => o.rfqDate || o.poDate || o.createdAt || 0;
+function allRows(){
+  return state.opportunities.filter(o=>(!listStatus.all || historyKind(o)===listStatus.all) && matchesSearch(o))
+    .sort((a,b)=>historyDate(b)-historyDate(a) || (b.trackerNo||0)-(a.trackerNo||0));
+}
+function renderAll(){
+  const counts = {}; state.opportunities.forEach(o=>{ const k = historyKind(o); counts[k] = (counts[k]||0)+1; });
+  const cur = listStatus.all, rows = allRows(), total = state.opportunities.length;
+  const tab = (id, label, n) => `<button class="dept-tab ${cur===id?'active':''}" data-action="list-status" data-board="all" data-status="${id}">${label} <span class="count-pill">${n}</span></button>`;
+  return `
+  <div class="page-header">
+    <div><h1 class="page-title">All</h1><div class="page-subtitle">${total} records · every lead, RFQ, lost RFQ and order, newest first</div></div>
+    <div class="header-actions"><button class="btn btn-secondary" data-action="export-all-history">${icon('download',15)} Export to Excel</button></div>
+  </div>
+  <div class="dept-tabs">${tab('', 'All', total)}${ALL_TABS.map(t=>tab(t.id, t.label, counts[t.id]||0)).join('')}</div>
+  <div class="toolbar"><div class="search-box"><input type="text" placeholder="Search by customer, item, principal, owner, RFQ # or S.No..." value="${esc(searchQuery)}" data-action="search"></div>${fzcSelect()}</div>
+  <div class="panel" style="padding:0;overflow-x:auto;">
+    <table>
+      <thead><tr><th>S.No</th><th>RFQ date</th><th>Customer / Item</th><th>Status</th><th>Principal</th><th>Value</th><th>Assigned</th></tr></thead>
+      <tbody>
+        ${rows.length ? rows.map(o=>{ const s = historyStatus(o); return `
+          <tr data-action="open-opportunity" data-id="${o.id}">
+            <td class="num">${o.trackerNo||'—'}</td>
+            <td class="sub-text" style="white-space:nowrap;">${o.rfqDate ? fmtDate(o.rfqDate)+(o.rfqDateEstimated?' (est.)':'') : '—'}</td>
+            <td><div>${esc(o.itemProduct||o.projectName||'Untitled')}${fzcBadge(o)}</div><div class="sub-text">${esc(customerName(o.customerId))}${o.opportunityNumber?' · '+esc(o.opportunityNumber):''}${fileCount(o.id)}</div></td>
+            <td><span class="badge ${s.badge}" style="white-space:normal;">${esc(s.label)}</span>${o.bvStatus?`<div class="sub-text">${esc(o.bvStatus)}</div>`:''}</td>
+            <td>${esc((o.pipelineStage==='order' ? principalName(o.poPrincipalId) : oppPrincipalNames(o))||'—')}</td>
+            <td class="num">${o.poValue ? esc(fmtMoney(o.poValue, o.currency)) : '—'}</td>
+            <td>${o.assignedTo?esc(profileName(o.assignedTo)):'—'}<div class="sub-text">${esc(o.department||'')}</div></td>
+          </tr>`; }).join('') : `<tr class="empty-row"><td colspan="7">${searchQuery||cur ? 'Nothing matches.' : 'No records yet.'}</td></tr>`}
+      </tbody>
+    </table>
+  </div>`;
 }
 
 /* ---------------- Opportunities / RFQ (Kanban) ---------------- */
@@ -3069,6 +3121,9 @@ function attachGlobalHandlers(){
       {name:'Attachments', headers:['Record','File','Size (KB)','Uploaded','By'], rows:state.files.map(f=>[opportunityLabel(f.opportunityId), f.name, Math.round(f.size/1024), fmtDate(f.createdAt), f.uploadedBy?profileName(f.uploadedBy):''])},
       {name:'Team', headers:['Name','Email','Role','Reports To','Department','Also Covers','Also Sees Principals'], rows:state.profiles.map(p=>[p.fullName,p.email,roleLabel(p.role),p.reportsTo?profileName(p.reportsTo):'',p.department||'',(p.extraDepartments||[]).join(', '),(p.extraPrincipals||[]).map(principalName).join(', ')])},
     ]);
+  });
+  bind('export-all-history', ()=>{
+    exportToExcel('all-records.xlsx', ['S.No', ...OPP_EXPORT_HEADERS], allRows().map(o=>[o.trackerNo||'', ...oppExportRow(o)]));
   });
   bind('export-lost', ()=>{
     const rows = lostRows();
