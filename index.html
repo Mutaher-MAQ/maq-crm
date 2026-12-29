@@ -2499,54 +2499,115 @@ async function reviseQuote(){
   if(error){ quoteError(error); return; }
   const saved = mapQuoteFromDb(data); upsertLocal('quotations', saved); modal = quoteModal(saved); render(); toast('Revision created');
 }
+// Amount in words for the printed quote, e.g. "Two thousand seven hundred and two rupees only."
+function quoteWords(amount){
+  const ones = ['','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+  const tens = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+  const small = n => n<20 ? ones[n] : tens[Math.floor(n/10)] + (n%10 ? '-'+ones[n%10] : '');
+  let n = Math.round(Number(amount)||0);
+  if(n<=0) return '';
+  const words = [];
+  [[1e9,'billion'],[1e6,'million'],[1e3,'thousand'],[1,'']].forEach(([size, name])=>{
+    const group = Math.floor(n/size); n %= size;
+    if(!group) return;
+    const hundreds = Math.floor(group/100), rest = group%100;
+    if(hundreds) words.push(small(hundreds)+' hundred');
+    if(rest){ if(size===1 && words.length) words.push('and'); words.push(small(rest)); }
+    if(name) words.push(name);
+  });
+  const text = words.join(' ') + ' rupees only.';
+  return text[0].toUpperCase() + text.slice(1);
+}
+// The terms box is free text. A blank line starts a new block, and a short first line without a full stop is its heading.
+function quoteTermBlocks(terms){
+  const marker = /^(•|-|\(?[a-z0-9]{1,2}[).])\s+(.*)$/i;
+  return String(terms||'').split(/\n\s*\n/).map(b=>b.split('\n').map(l=>l.trim()).filter(Boolean)).filter(b=>b.length).map(rows=>{
+    const headed = rows.length>1 && rows[0].length<70 && !/[.;,]$/.test(rows[0]) && !marker.test(rows[0]);
+    const html = (headed ? rows.slice(1) : rows).map(l=>{ const m = l.match(marker);
+      return m ? `<div class="li"><span>${esc(m[1])}</span><p>${esc(m[2])}</p></div>` : `<p>${esc(l)}</p>`; }).join('');
+    return {label: headed ? esc(rows[0].replace(/:$/,'')) : 'Special notes', html};
+  });
+}
 function quoteDocument(q){
   const s = state.quoteSettings || {company:'', registration:'', bank:''};
   const t = quoteCalc(q.items, q.discountPct, q.taxPct);
   const lines = v => esc(v).replace(/\n/g,'<br>');
   const pair = (label, value) => value ? `<tr><th>${label}</th><td>${lines(value)}</td></tr>` : '';
-  const sum = (label, value, cls='') => `<tr class="${cls}"><td colspan="4">${label}</td><td class="num">${value}</td></tr>`;
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc((q.customerName+'_'+quoteRef(q)).replace(/[\\/:*?"<>|]+/g,'-'))}</title><style>
-    @page{size:A4;margin:13mm 14mm 15mm;}
-    *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-    body{font-family:"Yu Gothic UI","Yu Gothic",Poppins,"Segoe UI",sans-serif;font-size:9.6pt;line-height:1.34;color:#142033;margin:0;}
-    header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #102244;padding-bottom:9px;}
-    header .company{text-align:right;font-size:8.5pt;color:#46536b;}
-    h1{font-size:14pt;text-align:center;margin:8px 0 6px;color:#102244;}
-    .meta{display:flex;justify-content:space-between;gap:22px;margin-bottom:9px;}
-    table{border-collapse:collapse;}
-    .kv th{text-align:left;font-weight:600;padding:1px 10px 1px 0;vertical-align:top;white-space:nowrap;}
-    .kv td{padding:1px 0;vertical-align:top;}
-    .items{width:100%;margin-bottom:9px;}
-    .items th{background:#102244;color:#fff;font-weight:600;padding:5px 7px;border:1px solid #102244;font-size:9pt;}
-    .items td{border:1px solid #b9c2d6;padding:3px 7px;vertical-align:top;}
-    .items tr{break-inside:avoid;}
-    .num{text-align:right;white-space:nowrap;}
-    .items tr.sum td{text-align:right;} .items tr.grand td{font-weight:700;background:#eef2f9;}
-    .terms{white-space:pre-wrap;font-size:8.3pt;line-height:1.36;margin-top:2px;}
-    h2{font-size:10pt;margin:10px 0 2px;color:#102244;}
-    .sign{margin-top:10px;break-inside:avoid;}
+  const row = (label, content) => `<section class="row"><div class="lbl">${label}</div>${content}</section>`;
+  const sum = (label, value, cls='') => `<tr class="${cls}"><td>${label}</td><td>${value}</td></tr>`;
+  const ref = quoteRef(q);
+
+  const who = q.contactPerson
+    ? `<b>${esc(q.contactPerson)}</b>${q.contactTitle?', '+esc(q.contactTitle):''}<br>${esc(q.customerName)}${q.customerAddress?'<br>'+lines(q.customerAddress):''}`
+    : `<b>${esc(q.customerName)}</b>${q.customerAddress?'<br>'+lines(q.customerAddress):''}`;
+  const reach = [q.contactEmail, q.contactMobile].filter(Boolean).map(esc).join(' · ');
+
+  const items = q.items.map((i,n)=>{ const [first, ...more] = String(i.desc||'').split('\n');
+    return `<tr><td class="c">${n+1}</td><td><b>${esc(first)}</b>${more.length?'<br>'+lines(more.join('\n')):''}</td><td class="c">${esc(i.qty)}</td><td class="r">${quoteMoney(i.price)}</td><td class="r">${quoteMoney(t.lines[n])}</td></tr>`; }).join('');
+
+  const bank = [s.bank, s.registration].join('\n').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+    const m = l.match(/^([^:#]+[:#])\s*(.+)$/);
+    return m ? pair(esc(m[1].replace(/:$/,'')), m[2]) : `<tr><td colspan="2">${esc(l)}</td></tr>`;
+  }).join('');
+
+  const company = String(s.company||'').split('\n').map(l=>l.trim()).filter(Boolean);
+  const isPhoneOrWeb = l => /^(phones?|tel|fax|e-?mail|web)\b/i.test(l);
+  const foot = [['MAQ International', company.filter(l=>!isPhoneOrWeb(l)).join(' ')], company.filter(isPhoneOrWeb)]
+    .map(part=>part.filter(Boolean).map(esc).join(' · ')).filter(Boolean).join('<br>');
+
+  // The last terms block, the signature and the address stay together on one page
+  const blocks = quoteTermBlocks(q.terms).map(b=>row(b.label, `<div class="small">${b.html}</div>`));
+  const last = blocks.length>1 ? blocks.pop() : '';
+  const sign = row('For MAQ', `<div class="sign"><div class="line"></div><b>${esc(q.preparedName)}</b>${q.preparedTitle?'<br>'+esc(q.preparedTitle):''}${q.preparedMobile?'<br>'+esc(q.preparedMobile):''}<br>MAQ International</div>`);
+  const pageRef = ref.replace(/["\\<\n\r]/g,'');
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc((q.customerName+'_'+ref).replace(/[\\/:*?"<>|]+/g,'-'))}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    @page{size:A4;margin:11mm 12mm 13mm;
+      @bottom-left{content:"${pageRef}";font-family:Poppins,sans-serif;font-size:7.5pt;color:#7a859b}
+      @bottom-right{content:"Page " counter(page) " of " counter(pages);font-family:Poppins,sans-serif;font-size:7.5pt;color:#7a859b}}
+    *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-family:Poppins,"Yu Gothic UI","Yu Gothic",sans-serif;font-size:8.8pt;line-height:1.45;color:#2b3240;margin:0;zoom:.86}
+    table{border-collapse:collapse;width:100%}
+    tr{break-inside:avoid}
+    p{margin:2px 0}
+    .head{display:flex;justify-content:space-between;align-items:center;padding-bottom:12px}
+    .head .t{text-align:right}
+    .head .t b{display:block;font-size:17pt;font-weight:400;color:#1f3864;letter-spacing:.04em;line-height:1.2}
+    .head .t span{font-size:8.4pt;color:#7b8494}
+    .row{position:relative;border-top:1px solid #b8c4dc;padding:9px 0 9px 118px}
+    .lbl{position:absolute;left:0;top:11px;width:104px;font-size:7.2pt;text-transform:uppercase;letter-spacing:.13em;color:#1f3864;font-weight:600}
+    .cols{display:flex;gap:16px}.cols > div{flex:1}
+    .cols small{display:block;font-size:7.2pt;color:#7b8494}
+    .items th{text-align:left;font-weight:500;background:#1f3864;color:#fff;padding:5px 8px;font-size:8.1pt}
+    .items td{padding:9px 8px;border-bottom:1px solid #b8c4dc;vertical-align:top}
+    .items .c{text-align:center}.items .r{text-align:right;white-space:nowrap}
+    .tot{width:290px;margin-left:auto;margin-top:4px;break-inside:avoid}
+    .tot td{padding:2.5px 8px}.tot td+td{text-align:right;white-space:nowrap}
+    .tot .grand td{background:#1f3864;color:#fff;font-weight:600;font-size:11pt;padding:7px 8px}
+    .words{font-size:8.1pt;color:#7b8494;text-align:right;margin-top:5px}
+    .kv th{text-align:left;font-weight:400;color:#7b8494;width:104px;white-space:nowrap;padding:1.5px 8px 1.5px 0;vertical-align:top}
+    .kv td{padding:1.5px 0;vertical-align:top}
+    .small{font-size:7.9pt;color:#404858}
+    .li{display:flex;gap:6px;margin:2px 0}.li span{flex:none;width:13px;text-align:right}.li p{margin:0;flex:1}
+    .keep{break-inside:avoid}
+    .sign{margin-top:2px}.sign .line{width:170px;height:40px;border-bottom:1px solid #8b95aa;margin-bottom:4px}
+    .foot{border-top:1px solid #1f3864;color:#7b8494;margin-top:6px;padding-top:7px;text-align:center;font-size:7.6pt;line-height:1.6}
   </style></head><body>
-    <header>${maqLogo(190).replace(/fill="#fff"/g,'fill="#102244"')}<div class="company">${lines(s.company)}</div></header>
-    <h1>Commercial Quotation</h1>
-    <div class="meta">
-      <div><b>To</b><br>${esc(q.customerName)}<br>${lines(q.customerAddress)}
-        ${q.contactPerson ? `<br><br>Attn: ${esc(q.contactPerson)}${q.contactTitle?', '+esc(q.contactTitle):''}` : ''}${q.contactEmail?'<br>'+esc(q.contactEmail):''}${q.contactMobile?'<br>'+esc(q.contactMobile):''}</div>
-      <table class="kv">${pair('Quote Offer #', quoteRef(q))}${pair('Date', fmtDate(q.quoteDate))}${pair('Customer Ref #', q.customerRef)}</table>
-    </div>
-    <table class="items">
-      <thead><tr><th style="width:42px;">S. No</th><th style="text-align:left;">Description</th><th style="width:44px;">Qty</th><th style="width:100px;">Unit Price (PKR)</th><th style="width:105px;">Total Price (PKR)</th></tr></thead>
-      <tbody>
-        ${q.items.map((i,n)=>`<tr><td style="text-align:center;">${n+1}</td><td>${lines(i.desc)}</td><td style="text-align:center;">${esc(i.qty)}</td><td class="num">${quoteMoney(i.price)}</td><td class="num">${quoteMoney(t.lines[n])}</td></tr>`).join('')}
-        ${sum('Total', quoteMoney(t.subtotal), 'sum')}
-        ${q.discountPct ? sum('Discount '+esc(q.discountPct)+'%', quoteMoney(t.discount), 'sum') : ''}
-        ${q.taxPct ? sum('Sales Tax @ '+esc(q.taxPct)+'%', quoteMoney(t.tax), 'sum') : ''}
-        ${sum('Grand Total', quoteMoney(t.total), 'sum grand')}
-      </tbody>
-    </table>
-    <table class="kv">${pair('Manufacturer', q.manufacturer)}${pair('Delivery Time', q.deliveryTime)}${pair('Payment Terms', q.paymentTerms)}${pair('Inco Terms', q.incoterms)}${pair('Validity', q.validityDate ? 'Till '+fmtDate(q.validityDate) : '')}</table>
-    <div style="margin-top:8px;">${lines([s.registration, s.bank].filter(Boolean).join('\n'))}</div>
-    ${q.terms ? `<h2>Commercial Terms</h2><div class="terms">${esc(q.terms)}</div>` : ''}
-    <div class="sign"><b>${esc(q.preparedName)}</b>${q.preparedTitle?'<br>'+esc(q.preparedTitle):''}${q.preparedMobile?'<br>'+esc(q.preparedMobile):''}<br>MAQ International</div>
+    <div class="head">${maqLogo(200).replace(/fill="#fff"/g,'fill="#1f3864"')}<div class="t"><b>Quotation</b><span>${esc(ref)} · ${fmtDate(q.quoteDate)}</span></div></div>
+    ${row('Quoted to', who + (reach?'<br>'+reach:''))}
+    ${row('Reference', `<div class="cols"><div style="flex:1.6"><small>Your reference</small>${esc(q.customerRef||'—')}</div><div><small>Our contact</small>${[q.preparedName, q.preparedMobile].filter(Boolean).map(esc).join(', ')}</div></div>`)}
+    ${row('Offer', `<table class="items"><thead><tr><th class="c" style="width:36px">No.</th><th>Description</th><th class="c" style="width:40px">Qty</th><th class="r" style="width:100px">Unit price (PKR)</th><th class="r" style="width:100px">Total (PKR)</th></tr></thead><tbody>${items}</tbody></table>
+      <table class="tot">${sum('Total', quoteMoney(t.subtotal))}
+        ${q.discountPct ? sum('Discount '+esc(q.discountPct)+'%', '− '+quoteMoney(t.discount)) + sum('Amount after discount', quoteMoney(t.subtotal-t.discount)) : ''}
+        ${q.taxPct ? sum('Sales Tax @ '+esc(q.taxPct)+'%', quoteMoney(t.tax)) : ''}
+        ${sum('Grand Total (PKR)', quoteMoney(t.total), 'grand')}</table>
+      <div class="words">${quoteWords(t.total)}</div>`)}
+    ${row('Commercial terms', `<table class="kv">${pair('Manufacturer', q.manufacturer)}${pair('Delivery Time', q.deliveryTime)}${pair('Payment Terms', q.paymentTerms)}${pair('Incoterms', q.incoterms)}${pair('Validity', q.validityDate ? 'Till '+fmtDate(q.validityDate) : '')}</table>`)}
+    ${bank ? row('Bank and tax', `<table class="kv">${bank}</table>`) : ''}
+    ${blocks.join('')}
+    <div class="keep">${last}${sign}<div class="foot">${foot}</div></div>
   </body></html>`;
 }
 // Print through a hidden frame, so no pop-up is needed; "Save as PDF" is in the print window
@@ -2559,10 +2620,14 @@ function printQuote(){
   frame.id = 'print-frame';
   frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
   frame.onload = ()=>{
-    const pageTitle = document.title;
-    document.title = frame.contentDocument.title;   // suggested PDF file name
-    frame.contentWindow.focus(); frame.contentWindow.print();
-    setTimeout(()=>{ document.title = pageTitle; }, 1000);
+    // wait briefly for Poppins, so the PDF does not come out in another font
+    const fonts = Promise.all([400,500,600].map(w=>frame.contentDocument.fonts.load(w+' 10pt Poppins'))).catch(()=>{});
+    Promise.race([fonts, new Promise(done=>setTimeout(done, 2500))]).then(()=>{
+      const pageTitle = document.title;
+      document.title = frame.contentDocument.title;   // suggested PDF file name
+      frame.contentWindow.focus(); frame.contentWindow.print();
+      setTimeout(()=>{ document.title = pageTitle; }, 1000);
+    });
   };
   frame.srcdoc = quoteDocument(q);
   document.body.appendChild(frame);
