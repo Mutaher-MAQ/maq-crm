@@ -459,7 +459,7 @@ const PAYMENT_COLUMNS = [
 // Associates don't see the payment side of the business (Payment Tracker, payment status, commission)
 function canSeePayments(){ const me = currentProfile(); return !(me && me.role==='employee'); }
 const DEPARTMENTS = ['Instrumentation & Control','Electrical','Oil & Gas','Exploration & Production','Power & Business Development'];
-const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view own departments, read-only)'}, {id:'admin', label:'Admin'}];
+const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view own departments, read-only)'}, {id:'finance', label:'Finance Manager (view all, costs and approves quotes)'}, {id:'admin', label:'Admin'}];
 
 /* ---------------- State ---------------- */
 let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
@@ -495,7 +495,7 @@ function myDepartments(){
   if(!me) return [];
   const own = [...new Set([me.department, ...(me.extraDepartments||[])].filter(Boolean))];
   // a director sees the departments set on the Team page; with none set, all of them
-  if(me.role==='admin' || (me.role==='director' && !own.length)) return DEPARTMENTS;
+  if(me.role==='admin' || me.role==='finance' || (me.role==='director' && !own.length)) return DEPARTMENTS;
   return own;
 }
 let deptFilter = '';
@@ -1217,18 +1217,23 @@ function render(){
   applyReadOnly();
   applyEffects();
 }
-// Directors see everything but cannot change anything (the database enforces this too).
+// Directors and the finance manager can look but not change anything (the database enforces this too).
 // Hide every write control so the screens do not offer actions that would be refused.
+// The one exception: a finance manager who approves quotations can cost, edit and approve an open quote.
+function isViewOnly(){ const me = currentProfile(); return !!me && (me.role==='director' || me.role==='finance'); }
 function applyReadOnly(){
   const me = currentProfile();
   if(me && me.role==='employee'){
     const a = document.getElementById('app');
     if(a) a.querySelectorAll('[data-action="archive-opp"]').forEach(el=>{ el.style.display='none'; });
   }
-  if(!me || me.role!=='director') return;
+  if(!isViewOnly()) return;
   const app = document.getElementById('app'); if(!app) return;
-  app.querySelectorAll('[data-action^="new-"],[data-action^="save-"],[data-action^="delete-"],[data-action="archive-opp"],[data-action="restore-opp"],[data-action="reopen-rfq"],[data-action="done-followup"],[data-action="advance-rfq"],[data-action="add-opportunity-activity"],[data-action="add-contact-activity"],[data-action="open-merge"],[data-action="run-merge"]').forEach(el=>{ el.style.display='none'; });
-  app.querySelectorAll('[data-action="toggle-task"], .modal input:not([data-keep]), .modal select, .modal textarea').forEach(el=>{ el.disabled = true; });
+  const q = modal && modal.type==='quote-form' && modal.id ? state.quotations.find(x=>x.id===modal.id) : null;
+  const costing = !!q && me.role==='finance' && isQuoteApprover() && !['approved','sent'].includes(q.status);
+  const allowed = el => costing && (el.matches('[data-action^="save-quote"]') || !!el.closest('#quote-form'));
+  app.querySelectorAll('[data-action^="new-"],[data-action^="save-"],[data-action^="delete-"],[data-action="archive-opp"],[data-action="restore-opp"],[data-action="reopen-rfq"],[data-action="done-followup"],[data-action="advance-rfq"],[data-action="add-opportunity-activity"],[data-action="add-contact-activity"],[data-action="open-merge"],[data-action="run-merge"]').forEach(el=>{ if(!allowed(el)) el.style.display='none'; });
+  app.querySelectorAll('[data-action="toggle-task"], .modal input:not([data-keep]), .modal select, .modal textarea').forEach(el=>{ if(!allowed(el)) el.disabled = true; });
   app.querySelectorAll('.kanban-card[draggable]').forEach(el=>{ el.draggable = false; });
   app.querySelectorAll('.empty-row .link').forEach(el=>{ el.style.display='none'; });
 }
@@ -2949,7 +2954,7 @@ function renderAttachments(editing, isOrder){
   if(!editing) return `<div class="form-section-title">${title}</div><div class="sub-text">Save first, then you can attach files${isOrder?' such as the customer PO':''}.</div>`;
   const list = filesFor(editing.id);
   const me = currentProfile();
-  const canEdit = !(me && me.role==='director');
+  const canEdit = !isViewOnly();
   return `
   <div class="form-section-title">${title}</div>
   ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
