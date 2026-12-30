@@ -458,7 +458,7 @@ const PAYMENT_COLUMNS = [
 // Associates don't see the payment side of the business (Payment Tracker, payment status, commission)
 function canSeePayments(){ const me = currentProfile(); return !(me && me.role==='employee'); }
 const DEPARTMENTS = ['Instrumentation & Control','Electrical','Oil & Gas','Exploration & Production','Power & Business Development'];
-const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view own departments, read-only)'}, {id:'finance', label:'Finance Manager (view all, costs and approves quotes)'}, {id:'admin', label:'Admin'}];
+const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supervisor'}, {id:'manager', label:'Manager'}, {id:'director', label:'Director (view own departments, read-only)'}, {id:'finance', label:'Finance Manager (view all, full quotation access)'}, {id:'admin', label:'Admin'}];
 
 /* ---------------- State ---------------- */
 let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
@@ -1217,6 +1217,7 @@ function render(){
 // Directors and the finance manager can look but not change anything (the database enforces this too).
 // Hide every write control so the screens do not offer actions that would be refused.
 // The one exception: a finance manager who approves quotations can cost, edit and approve an open quote.
+function isFinanceQuoter(){ const me = currentProfile(); return !!me && me.role==='finance' && isQuoteApprover(); }
 function isViewOnly(){ const me = currentProfile(); return !!me && (me.role==='director' || me.role==='finance'); }
 function applyReadOnly(){
   const me = currentProfile();
@@ -1226,9 +1227,8 @@ function applyReadOnly(){
   }
   if(!isViewOnly()) return;
   const app = document.getElementById('app'); if(!app) return;
-  const q = modal && modal.type==='quote-form' && modal.id ? state.quotations.find(x=>x.id===modal.id) : null;
-  const costing = !!q && me.role==='finance' && isQuoteApprover() && !['approved','sent'].includes(q.status);
-  const allowed = el => costing && (el.matches('[data-action^="save-quote"]') || !!el.closest('#quote-form'));
+  const quoting = isFinanceQuoter();   // full access to quotations, view only everywhere else
+  const allowed = el => quoting && (el.matches('[data-action^="new-quote"],[data-action^="save-quote"],[data-action="delete-quote"]') || !!el.closest('#quote-form'));
   app.querySelectorAll('[data-action^="new-"],[data-action^="save-"],[data-action^="delete-"],[data-action="archive-opp"],[data-action="restore-opp"],[data-action="reopen-rfq"],[data-action="done-followup"],[data-action="advance-rfq"],[data-action="add-opportunity-activity"],[data-action="add-contact-activity"],[data-action="open-merge"],[data-action="run-merge"]').forEach(el=>{ if(!allowed(el)) el.style.display='none'; });
   app.querySelectorAll('[data-action="toggle-task"], .modal input:not([data-keep]), .modal select, .modal textarea').forEach(el=>{ if(!allowed(el)) el.disabled = true; });
   app.querySelectorAll('.kanban-card[draggable]').forEach(el=>{ el.draggable = false; });
@@ -2434,7 +2434,7 @@ function renderQuoteForm(){
     </fieldset>
     </form>`;
   const btn = (action, label, cls='') => `<button class="btn ${cls}" data-action="${action}">${label}</button>`;
-  const canDelete = q && !p.director && (isAdmin() || (p.own && (p.status==='draft'||p.status==='returned')));
+  const canDelete = q && !p.director && (isAdmin() || isFinanceQuoter() || (p.own && (p.status==='draft'||p.status==='returned')));
   let right = btn('close-modal', p.editable?'Cancel':'Close', 'btn-secondary');
   if(p.editable){
     if(p.status==='submitted') right += btn('save-quote','Save changes','btn-secondary') + btn('save-quote-return','Return','btn-secondary') + btn('save-quote-approve','Approve');
@@ -2540,6 +2540,13 @@ async function markQuoteSent(){
   if(!confirm('Mark quotation '+quoteRef(q)+' as sent to the customer?' + (o ? ' Its RFQ will show Offer Submitted, value '+value+'.' : ''))) return;
   if(!await setQuoteStatus('sent')) return;
   if(!o){ toast('Marked as sent'); return; }
+  if(isFinanceQuoter()){   // finance cannot edit RFQs, so the database records the offer for them
+    const r = await sb.rpc('finance_mark_rfq_sent', {q:q.id, quote_ref:quoteRef(q), note:'Quotation '+quoteRef(q)+' sent: '+value});
+    if(r.error){ toast('Marked as sent, but the RFQ could not be updated: '+r.error.message, 6000); return; }
+    const back = await sb.from('opportunities').select('*').eq('id', o.id).single();
+    if(!back.error) upsertLocal('opportunities', mapOpportunityFromDb(back.data));
+    render(); toast('Marked as sent and RFQ updated', 3500); return;
+  }
   const {data, error} = await sb.from('opportunities').update(Object.assign({rfq_status:'offer_submitted', po_value:q.total, currency:q.currency, maq_quote_number:quoteRef(q)}, q.entity==='fzc' ? {maqint_fzc:true} : {})).eq('id', o.id).select().single();
   if(error){ toast('Marked as sent, but the RFQ could not be updated: '+error.message, 6000); return; }
   upsertLocal('opportunities', mapOpportunityFromDb(data));
