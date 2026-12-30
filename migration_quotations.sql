@@ -52,6 +52,12 @@ create table if not exists quote_settings (
   tax_pct numeric not null default 18
 );
 
+-- MAQINT FZC offers: which company issues the quote, and the FZC-only fields (ship to, warranty, freight and so on)
+alter table quotations add column if not exists entity text not null default 'maq' check (entity in ('maq','fzc'));
+alter table quotations add column if not exists extra jsonb not null default '{}'::jsonb;
+alter table quote_settings add column if not exists fzc_company text not null default '';
+alter table quote_settings add column if not exists fzc_bank text not null default '';
+
 create or replace function is_quote_approver()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from profiles where id = auth.uid() and (quote_approver or role = 'admin') and role <> 'director')
