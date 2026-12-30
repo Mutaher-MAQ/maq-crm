@@ -2672,7 +2672,7 @@ function quoteDocument(q){
   </body></html>`;
 }
 // MAQINT FZC offers follow that company's own boxed layout; its address and bank details live in the database
-function fzcDocument(q){
+function fzcDocument(q, seal){
   const s = state.quoteSettings || {}, x = q.extra || {};
   const t = quoteCalc(q.items, 0, 0, q.currency, x.freight);
   const lines = v => esc(v||'').replace(/\n/g,'<br>');
@@ -2725,7 +2725,7 @@ function fzcDocument(q){
     .keep{break-inside:avoid;border-top:1px solid #000}
     .terms{background:#808080;color:#fff;font-weight:600;font-style:italic;padding:8px 6px;text-transform:uppercase}
     .cols{display:flex;gap:18px;padding:10px 6px 0}.cols > div:first-child{flex:1.4}.cols > div{flex:1}
-    .sign{margin:0 0 8px auto;width:220px;text-align:center;padding-top:96px;font-weight:600}
+    .sign{margin:0 0 8px auto;width:220px;text-align:center;padding-top:14px;font-weight:600}.sign img{display:block;width:32mm;margin:0 auto 2px}
   </style></head><body><div class="box">
     <div class="head"><div><div class="brand">MAQINT<span>-F.Z.C.</span></div>${company.slice(1).map(esc).join('<br>')}</div><div class="title">QUOTATION</div></div>
     <div class="info">
@@ -2742,16 +2742,21 @@ function fzcDocument(q){
         <div>${term('Delivery Time', q.deliveryTime)}${term('Inco Terms', q.incoterms)}${term('Payment Term', q.paymentTerms)}${term('Validity', x.validity)}${term('Warranty', x.warranty)}</div>
         <div>${bank.length?'<p><b>BANK DETAIL:</b></p>'+bank.map(l=>'<p>'+esc(l)+'</p>').join(''):''}</div>
       </div>
-      <div class="sign">for MAQINT FZC</div>
+      <div class="sign">${/^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/=]+$/.test(seal||'') ? `<img src="${seal}" alt="">` : ''}for MAQINT FZC</div>
     </div>
   </div></body></html>`;
 }
 // Print through a hidden frame, so no pop-up is needed; "Save as PDF" is in the print window
-function printQuote(){
+async function printQuote(){
   const q = state.quotations.find(x=>x.id===modal.id);
   if(!q || (q.status!=='approved' && q.status!=='sent')) return;
   const s = state.quoteSettings;
   if(!s || (q.entity==='fzc' && !(s.fzcCompany && s.fzcBank))){ toast(s && q.entity==='fzc' ? 'The MAQINT FZC bank details are not set up yet; ask your admin' : 'The letterhead is not set up yet; ask your admin', 5000); return; }
+  let seal = '';
+  if(q.entity==='fzc'){   // stamp and signature are kept in the database, never in this file
+    const {data, error} = await sb.rpc('quote_seal', {q:q.id});
+    if(error || !data) toast('The stamp and signature could not be loaded, so this copy prints without them', 6000); else seal = data;
+  }
   const old = document.getElementById('print-frame'); if(old) old.remove();
   const frame = document.createElement('iframe');
   frame.id = 'print-frame';
@@ -2766,7 +2771,7 @@ function printQuote(){
       setTimeout(()=>{ document.title = pageTitle; }, 1000);
     });
   };
-  frame.srcdoc = q.entity==='fzc' ? fzcDocument(q) : quoteDocument(q);
+  frame.srcdoc = q.entity==='fzc' ? fzcDocument(q, seal) : quoteDocument(q);
   document.body.appendChild(frame);
 }
 function attachQuoteHandlers(){
