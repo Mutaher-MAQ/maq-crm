@@ -2311,7 +2311,7 @@ function mapQuoteFromDb(r){
     items:Array.isArray(r.items)?r.items:[], discountPct:Number(r.discount_pct)||0, taxPct:Number(r.tax_pct)||0, total:Number(r.total)||0,
     manufacturer:r.manufacturer||'', deliveryTime:r.delivery_time||'', paymentTerms:r.payment_terms||'', incoterms:r.incoterms||'', validityDate:day(r.validity_date),
     terms:r.terms||'', preparedName:r.prepared_name||'', preparedTitle:r.prepared_title||'', preparedMobile:r.prepared_mobile||'',
-    status:r.status||'draft', returnReason:r.return_reason||'', createdBy:r.created_by||'', approvedBy:r.approved_by||'',
+    status:r.status||'draft', returnReason:r.return_reason||'', financeNote:r.finance_note||'', createdBy:r.created_by||'', approvedBy:r.approved_by||'',
     createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()};
 }
 function mapQuoteSettingsFromDb(r){ return r ? {company:r.company_lines||'', registration:r.registration_lines||'', bank:r.bank_lines||'', terms:r.terms||'', paymentTerms:r.payment_terms||'', deliveryTime:r.delivery_time||'', incoterms:r.incoterms||'', taxPct:Number(r.tax_pct), fzcCompany:r.fzc_company||'', fzcBank:r.fzc_bank||''} : null; }
@@ -2492,6 +2492,7 @@ function renderQuoteForm(){
   const body = `
     ${q ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;"><span class="badge ${s.badge}">${s.label}</span><span class="sub-text">${q.createdBy?'Prepared by '+esc(profileName(q.createdBy)):''}${q.approvedBy?' · approved by '+esc(profileName(q.approvedBy)):''}</span></div>` : ''}
     ${p.status==='returned' && q.returnReason ? `<div class="po-banner"><b>Returned:</b> ${esc(q.returnReason)}</div>` : ''}
+    ${p.status==='submitted' && q && q.financeNote ? `<div class="po-banner"><b>Note to Finance:</b> <span style="white-space:pre-wrap;">${esc(q.financeNote)}</span></div>` : ''}
     <form id="quote-form" onsubmit="return false">
     <fieldset ${p.editable?'':'disabled'} style="border:none;margin:0;padding:0;min-width:0;">
       <div class="field"><label>Issued by</label><select name="entity" data-action="quote-entity"><option value="maq" ${fzc?'':'selected'}>MAQ International (PKR)</option><option value="fzc" ${fzc?'selected':''}>MAQINT FZC (foreign currency)</option></select></div>
@@ -2542,6 +2543,8 @@ function renderQuoteForm(){
       <div class="form-section-title">Prepared by (printed on the quote)</div>
       <div class="field-row">${field('Name', 'preparedName', d.preparedName)}${field('Designation', 'preparedTitle', d.preparedTitle)}</div>
       <div class="field-row">${field('Mobile', 'preparedMobile', d.preparedMobile)}<div class="field"></div></div>`}
+      <div class="form-section-title">Note to Finance</div>
+      <div class="field"><textarea name="financeNote" rows="3" aria-label="Note to Finance" placeholder="Anything Finance should know before approving. Not printed on the quotation.">${esc(d.financeNote||'')}</textarea></div>
     </fieldset>
     </form>`;
   const btn = (action, label, cls='') => `<button class="btn ${cls}" data-action="${action}">${label}</button>`;
@@ -2594,7 +2597,7 @@ function readQuoteForm(){
     contact_title:text('contactTitle'), contact_email:text('contactEmail'), contact_mobile:text('contactMobile'), customer_ref:text('customerRef'), principal_quote_no:text('principalQuoteNo'),
     quote_no:text('quoteNo'), quote_date:dmyToIso(text('quoteDate')), currency, items, margin_pct:0, discount_pct:Number(text('discountPct'))||0, tax_pct:Number(text('taxPct'))||0, total:t.total,
     manufacturer:text('manufacturer'), delivery_time:text('deliveryTime'), payment_terms:text('paymentTerms'), incoterms:text('incoterms'), validity_date:dmyToIso(text('validityDate')),
-    terms:text('terms'), prepared_name:prepared('preparedName'), prepared_title:prepared('preparedTitle'), prepared_mobile:prepared('preparedMobile')};
+    terms:text('terms'), finance_note:text('financeNote'), prepared_name:prepared('preparedName'), prepared_title:prepared('preparedTitle'), prepared_mobile:prepared('preparedMobile')};
 }
 // What is still missing before a quote can go for approval
 function quoteGaps(row){
