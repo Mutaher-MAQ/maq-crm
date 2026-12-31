@@ -877,7 +877,8 @@ function oppExportRow(o){
    Add an entry here (match = part of the principal's name) to give that principal its own layout. */
 const PRINCIPAL_TEMPLATES = [
   { match: /panametrics/i, label: 'Panametrics tracker', build: buildPanametricsTracker },
-  { match: /bureau\s*veritas/i, label: 'Bureau Veritas tracker', build: buildBureauVeritasTracker }
+  { match: /bureau\s*veritas/i, label: 'Bureau Veritas tracker', build: buildBureauVeritasTracker },
+  { match: /nuovo\s*pignone|baker\s*hughes/i, label: 'Nuovo Pignone tracker', build: buildNuovoPignoneTracker }
 ];
 // Midnight UTC of a local calendar day, so Excel shows the same date everywhere
 function excelDay(ts){ const d = new Date(ts); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); }
@@ -953,6 +954,96 @@ async function buildBureauVeritasTracker(p){
   a.download = 'MAQ Opportunities Tracker BV.xlsx';
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
   toast('Exported '+rows.length+' row'+(rows.length!==1?'s':'')+' in the Bureau Veritas format');
+}
+// Nuovo Pignone / Baker Hughes "Pakistan Commercial Actions" sheet: RFQs in process, offers issued, and orders by quarter.
+function npRecords(){
+  const ids = state.principals.filter(p=>/nuovo\s*pignone|baker\s*hughes/i.test(p.name||'')).map(p=>p.id);
+  const seen = new Set(), out = {rfqs:[], orders:[]};
+  ids.forEach(id=>{
+    const r = principalRecords(id);
+    ['rfqs','orders'].forEach(k=>r[k].forEach(o=>{ if(!seen.has(o.id)){ seen.add(o.id); out[k].push(o); } }));
+  });
+  return out;
+}
+// The sheet goes to the principal, so it shows only what MAQ orders from them, never a rupee figure with MAQ's margin
+function npValue(o){
+  const cur = o.purchasePrice ? (o.purchaseCurrency||'USD') : (o.currency||'Euro');
+  const v = o.purchasePrice || (o.currency==='PKR' ? 0 : o.poValue);
+  if(!v) return '';
+  return cur==='Euro' ? Number(v) : `${cur} ${Number(v).toLocaleString('en-US')}`;
+}
+async function buildNuovoPignoneTracker(){
+  try{
+    if(typeof ExcelJS==='undefined') await loadScriptOnce('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
+  }catch(e){ toast('Styled export unavailable offline, try again when connected'); return; }
+  const r = npRecords(), now = new Date();
+  const name = o => { const n = customerName(o.customerId); return n==='—' ? '' : n; };
+  const desc = o => [o.rfqNumber, o.itemProduct||o.projectName].filter(Boolean).join(' - ');
+  const day = ts => ts ? excelDay(ts) : '';
+  const priority = o => (PRIORITIES.find(x=>x.id===o.priority)||{}).label||'';
+  const action = o => (FOLLOW_UP_ACTIONS.find(x=>x.id===o.followUpAction)||{}).label||'';
+  const status = o => {
+    if(o.latestUpdate) return o.latestUpdate;
+    const last = state.activities.filter(a=>a.opportunityId===o.id && !/^follow-up done$/i.test((a.note||'').trim())).sort((a,b)=>b.timestamp-a.timestamp)[0];
+    return last ? last.note : '';
+  };
+  const byCustomer = (a,b)=>name(a).localeCompare(name(b)) || ((a.rfqDate||0)-(b.rfqDate||0));
+  const comments = 'Comments ' + fmtDate(now.getTime());
+  const wb = new ExcelJS.Workbook();
+  const thin = {style:'thin'}, box = {top:thin,left:thin,bottom:thin,right:thin};
+  const fill = argb => ({type:'pattern', pattern:'solid', fgColor:{argb}});
+  const addSheet = (tab, widths, headers, rows, headRow, headFill) => {
+    const ws = wb.addWorksheet(tab, {views:[{state:'frozen', ySplit:headRow}]});
+    ws.columns = widths.map(w=>({width:w}));
+    const put = (rowNo, values, head) => values.forEach((v,i)=>{
+      const c = ws.getRow(rowNo).getCell(i+1);
+      c.value = (v===''||v===null||v===undefined) ? null : v; c.border = box;
+      c.font = {name:'Calibri', size:11, bold:!!head};
+      c.alignment = {vertical:'middle', wrapText:true, horizontal: head ? 'center' : (typeof v==='number' ? 'right' : 'left')};
+      if(head && headFill) c.fill = fill(headFill);
+      if(v instanceof Date) c.numFmt = 'dd-mmm-yy';
+      else if(typeof v==='number' && /value|amount/i.test(headers[i])) c.numFmt = '#,##0.00';
+    });
+    put(headRow, headers, true);
+    rows.forEach((row,i)=>put(headRow+1+i, row, false));
+    return ws;
+  };
+  const inProcess = r.rfqs.filter(o=>o.rfqStatus!=='offer_submitted').sort(byCustomer);
+  const issued = r.rfqs.filter(o=>o.rfqStatus==='offer_submitted').sort(byCustomer);
+  addSheet('RFQ In Process', [16,40,14,20,14,15,14,11,60,18,45],
+    ['Customer','RFQ # / PO #','Date of RFQ','ITR#/ROP/SALT WF ID','ITR#/ROP/SALT WF ID Date','Value Euro','Offer # / SR #','Priority','Current Status','Action',comments],
+    inProcess.map(o=>[name(o), desc(o), day(o.rfqDate), o.oemReferenceNumber, '', npValue(o), '', priority(o), status(o), action(o), o.notes]), 1);
+  addSheet('Offers Issued', [16,40,14,18,11,13,15,55,22,45],
+    ['Customer','RFQ # / PO #','Date of RFQ','Offer # / SR #','Priority','Quote Date','Value Euro','Current Status','Action',comments],
+    issued.map(o=>[name(o), desc(o), day(o.rfqDate), o.oemReferenceNumber, priority(o), '', npValue(o), status(o), action(o), o.notes]), 1);
+  // One tab per quarter of PO date, laid out like the sheet's PO tracker
+  const quarters = new Map();
+  r.orders.forEach(o=>{
+    const d = o.poDate ? new Date(o.poDate) : null;
+    const key = d ? d.getFullYear()*10 + Math.floor(d.getMonth()/3) + 1 : 0;
+    if(!quarters.has(key)) quarters.set(key, []);
+    quarters.get(key).push(o);
+  });
+  [...quarters.keys()].sort((a,b)=>a-b).forEach(key=>{
+    const q = key%10, y = Math.floor(key/10);
+    const list = quarters.get(key).sort((a,b)=>(a.poDate||0)-(b.poDate||0));
+    const ws = addSheet(key ? `Q${q} Orders ${y}` : 'Orders - no PO date', [9,36,12,18,30,18,18,11,10,30],
+      ['S.No','Customer','PO Date','PO Number','Remarks','Amount Eur','Oppty ID','Job #','DM #','STATUS'],
+      list.map((o,i)=>[i+1, name(o), day(o.poDate), o.poNumber, status(o), npValue(o), o.oemReferenceNumber, o.jobNumber, '', '']), 4, 'FF4BACC6');
+    const title = ws.getCell('A1'); title.value = (key ? `Q${q} Order's` : 'Orders') + ' - Pakistan PO Tracker'; title.fill = fill('FFFFFF00'); title.font = {name:'Calibri', size:11, bold:true};
+    ws.mergeCells('A1:D1');
+    const label = ws.getCell('E3'); label.value = 'Processed Total'; label.fill = fill('FFFABF8F'); label.font = {name:'Calibri', size:14, bold:true};
+    const total = ws.getCell('F3'); total.value = {formula:`SUM(F5:F${4+list.length})`, result:list.reduce((s,o)=>s+(typeof npValue(o)==='number'?npValue(o):0),0)};
+    total.fill = fill('FFFABF8F'); total.font = {name:'Calibri', size:14, bold:true}; total.numFmt = '#,##0.00';
+  });
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  const dd = n => String(n).padStart(2,'0');
+  a.download = `Pakistan Commercial Actions - ${dd(now.getDate())}-${dd(now.getMonth()+1)}-${now.getFullYear()}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  const n = r.rfqs.length + r.orders.length;
+  toast('Exported '+n+' row'+(n!==1?'s':'')+' in the Nuovo Pignone format');
 }
 function principalTemplate(p){ return p ? PRINCIPAL_TEMPLATES.find(t=>t.match.test(p.name||'')) : null; }
 function loadScriptOnce(src){
