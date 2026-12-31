@@ -463,7 +463,7 @@ const ROLES = [{id:'employee', label:'Associate'}, {id:'supervisor', label:'Supe
 /* ---------------- State ---------------- */
 let state = {profiles:[], customers:[], principals:[], contacts:[], opportunities:[], archivedOpportunities:[], opportunityPrincipals:[], tasks:[], activities:[], notifications:[], files:[], quotations:[], quoteSettings:null, quotesReady:false};
 const FILE_BUCKET = 'po-files', MAX_FILE_BYTES = 10*1024*1024;
-function mapFileFromDb(r){ return {id:r.id, opportunityId:r.opportunity_id, name:r.file_name, path:r.storage_path, size:Number(r.size_bytes)||0, type:r.content_type||'', uploadedBy:r.uploaded_by||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()}; }
+function mapFileFromDb(r){ return {id:r.id, opportunityId:r.opportunity_id, name:r.file_name, path:r.storage_path, size:Number(r.size_bytes)||0, type:r.content_type||'', kind:r.kind||'', uploadedBy:r.uploaded_by||'', createdAt: r.created_at ? new Date(r.created_at).getTime() : Date.now()}; }
 function fmtSize(b){ return b>=1048576 ? (b/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(b/1024))+' KB'; }
 function filesFor(oppId){ return state.files.filter(f=>f.opportunityId===oppId).sort((a,b)=>b.createdAt-a.createdAt); }
 function fileCount(oppId){ const n = filesFor(oppId).length; return n ? ' · '+icon('paperclip',12)+' '+n : ''; }
@@ -2368,6 +2368,23 @@ function quotePermissions(q){
   const editable = !director && ((status==='draft'||status==='returned') ? (own||appr) : (status==='submitted' && appr));
   return {appr, director, status, own, editable};
 }
+// The principal's quotation is kept with the RFQ's files, so the approver can check the pricing against it
+function principalFiles(oppId){ return oppId ? filesFor(oppId).filter(f=>f.kind==='principal_quote') : []; }
+function quotePrincipalHtml(oppId, editable){
+  const head = '<div class="form-section-title">Principal quotation (for approval)</div>';
+  if(!oppId) return head + '<div class="sub-text">Choose the RFQ first, then attach the principal\'s quotation.</div>';
+  const mine = principalFiles(oppId), others = editable ? filesFor(oppId).filter(f=>f.kind!=='principal_quote') : [];
+  const row = (f, extra) => `<div class="activity-item" style="align-items:center;">
+      <div style="flex:1;min-width:0;"><div style="overflow-wrap:anywhere;">${esc(f.name)}</div><div class="activity-time">${fmtSize(f.size)} · ${fmtDate(f.createdAt)}${f.uploadedBy?' · '+esc(profileName(f.uploadedBy)):''}</div></div>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="download-file" data-id="${f.id}">Open</button>${extra}
+    </div>`;
+  return head
+    + (editable ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" multiple data-action="attach-principal" data-id="${oppId}" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.msg,.eml,.zip,.txt" style="max-width:100%;"><span class="sub-text">Needed before sending for approval · up to 10 MB each</span></div>` : '')
+    + `<div class="detail-section" style="margin:10px 0;">`
+    + (mine.length ? mine.map(f=>row(f, editable ? `<button type="button" class="icon-btn" data-action="delete-file" data-id="${f.id}" title="Remove file" aria-label="Remove file">${icon('trash',16)}</button>` : '')).join('') : '<div class="sub-text">No principal quotation attached.</div>')
+    + (others.length ? '<div class="sub-text" style="margin-top:8px;">Other files on this RFQ:</div>' + others.map(f=>row(f, `<button type="button" class="btn btn-sm btn-secondary" data-action="principal-mark" data-id="${f.id}">Use as principal quote</button>`)).join('') : '')
+    + `</div>`;
+}
 function renderQuoteForm(){
   const q = modal.id ? state.quotations.find(x=>x.id===modal.id) : null;
   if(modal.id && !q) return '';
@@ -2388,6 +2405,9 @@ function renderQuoteForm(){
     <fieldset ${p.editable?'':'disabled'} style="border:none;margin:0;padding:0;min-width:0;">
       <div class="field"><label>Issued by</label><select name="entity" data-action="quote-entity"><option value="maq" ${fzc?'':'selected'}>MAQ International (PKR)</option><option value="fzc" ${fzc?'selected':''}>MAQINT FZC (foreign currency)</option></select></div>
       <div class="field"><label>RFQ this quotation is for *</label><select name="opportunityId" data-action="quote-rfq">${quoteRfqOptions(d.opportunityId)}</select></div>
+    </fieldset>
+    ${quotePrincipalHtml(d.opportunityId, p.editable)}
+    <fieldset ${p.editable?'':'disabled'} style="border:none;margin:0;padding:0;min-width:0;">
       <div class="field-row">
         <div class="field"><label>Customer *</label><select name="customerId" data-action="quote-customer">${customerOptions(d.customerId)}</select></div>
         ${field('Customer Ref # (their RFQ)', 'customerRef', d.customerRef)}
@@ -2515,6 +2535,7 @@ async function saveQuote(status, extra){
   const target = status || (q ? q.status : 'draft');
   const missing = target==='draft' || target==='returned'
     ? [!row.opportunity_id && 'RFQ', !row.customer_id && 'customer', !row.quote_no && 'quote number', !row.quote_date && 'quote date'].filter(Boolean) : quoteGaps(row);
+  if(target==='submitted' && (!q || q.status!=='submitted') && !principalFiles(row.opportunity_id).length) missing.push('the principal quotation file');
   if(missing.length){ toast('Please add: '+missing.join(', '), 5000); return; }
   row.status = target;
   const {data, error} = await (q ? sb.from('quotations').update(row).eq('id', q.id) : sb.from('quotations').insert(row)).select().single();
@@ -2801,12 +2822,15 @@ function attachQuoteHandlers(){
   bind('quote-entity', (el)=>setQuoteEntity(el.value), 'change');
   // Choosing the RFQ fills the customer and the details already known, without overwriting anything typed
   bind('quote-rfq', (el)=>{
-    const o = state.opportunities.find(x=>x.id===el.value), form = document.getElementById('quote-form'); if(!o || !form) return;
+    const o = state.opportunities.find(x=>x.id===el.value), form = document.getElementById('quote-form'); if(!form) return;
+    modal.data.opportunityId = el.value;
+    if(!o){ render(); return; }
     const fill = (n, v)=>{ const f = form.elements[n]; if(f && v && !f.value) f.value = v; };
     if(o.customerId){ form.elements.customerId.value = o.customerId; Object.entries(lastQuoteContact(o.customerId)||{}).forEach(([n,v])=>fill(n,v)); }
     fill('customerRef', o.rfqNumber); fill('manufacturer', oppPrincipalNames(o));
     const first = form.querySelector('textarea[name^="it_desc_"]'); if(first) fill(first.name, o.itemProduct || o.projectName);
     if(o.maqintFzc && !modal.id) setQuoteEntity('fzc');   // an FZC RFQ is quoted by MAQINT FZC
+    render();   // shows this RFQ's principal quotation
   }, 'change');
   bind('quote-customer', (el)=>{
     const last = lastQuoteContact(el.value), form = document.getElementById('quote-form'); if(!last) return;
@@ -3062,7 +3086,7 @@ function renderAttachments(editing, isOrder){
   <div class="detail-section" style="margin-top:10px;">
     ${list.length ? list.map(f=>`
       <div class="activity-item" style="align-items:center;">
-        <div style="flex:1;min-width:0;"><div style="overflow-wrap:anywhere;">${esc(f.name)}</div><div class="activity-time">${fmtSize(f.size)} · ${fmtDate(f.createdAt)}${f.uploadedBy?' · '+esc(profileName(f.uploadedBy)):''}</div></div>
+        <div style="flex:1;min-width:0;"><div style="overflow-wrap:anywhere;">${esc(f.name)}${f.kind==='principal_quote'?' <span class="badge badge-blue">Principal quote</span>':''}</div><div class="activity-time">${fmtSize(f.size)} · ${fmtDate(f.createdAt)}${f.uploadedBy?' · '+esc(profileName(f.uploadedBy)):''}</div></div>
         <button type="button" class="btn btn-sm btn-secondary" data-action="download-file" data-id="${f.id}">Open</button>
         ${canEdit ? `<button type="button" class="icon-btn" data-action="delete-file" data-id="${f.id}" title="Remove file" aria-label="Remove file">${icon('trash',16)}</button>` : ''}
       </div>`).join('') : `<div class="sub-text">No files attached yet.</div>`}
@@ -3557,9 +3581,8 @@ function attachGlobalHandlers(){
     state.files = state.files.filter(f=>f.opportunityId!==id);
     removeLocal('opportunities', id); modal=null; render(); toast('Deleted');
   });
-  bind('attach-files', async (el)=>{
-    const oppId = modal && modal.id; if(!oppId) return;
-    const picked = Array.from(el.files||[]); if(!picked.length) return;
+  async function uploadFiles(el, oppId, kind){
+    const picked = Array.from(el.files||[]); if(!oppId || !picked.length) return;
     let ok = 0; const problems = [];
     el.disabled = true;
     for(const file of picked){
@@ -3569,14 +3592,21 @@ function attachGlobalHandlers(){
       toast('Uploading '+file.name+'…', 6000);
       const up = await sb.storage.from(FILE_BUCKET).upload(path, file, {contentType: file.type || 'application/octet-stream'});
       if(up.error){ problems.push(file.name+': '+up.error.message); continue; }
-      const {data, error} = await sb.from('opportunity_files').insert({opportunity_id:oppId, file_name:file.name, storage_path:path, size_bytes:file.size, content_type:file.type||null, uploaded_by:session.user.id}).select().single();
+      const {data, error} = await sb.from('opportunity_files').insert({opportunity_id:oppId, file_name:file.name, storage_path:path, size_bytes:file.size, content_type:file.type||null, uploaded_by:session.user.id, ...(kind ? {kind} : {})}).select().single();
       if(error){ await sb.storage.from(FILE_BUCKET).remove([path]); problems.push(file.name+': '+error.message); continue; }
       upsertLocal('files', mapFileFromDb(data)); ok++;
     }
     render();
     if(problems.length) toast('Not attached: '+problems.join('; '), 7000);
     else if(ok) toast(ok+' file'+(ok>1?'s':'')+' attached');
-  }, 'change');
+  }
+  bind('attach-files', (el)=>uploadFiles(el, modal && modal.id), 'change');
+  bind('attach-principal', (el)=>uploadFiles(el, el.dataset.id, 'principal_quote'), 'change');
+  bind('principal-mark', async (el)=>{
+    const {data, error} = await sb.from('opportunity_files').update({kind:'principal_quote'}).eq('id', el.dataset.id).select().single();
+    if(error){ toast('Error: '+error.message); return; }
+    upsertLocal('files', mapFileFromDb(data)); render();
+  });
   bind('download-file', async (el)=>{
     const f = state.files.find(x=>x.id===el.dataset.id); if(!f) return;
     const {data, error} = await sb.storage.from(FILE_BUCKET).createSignedUrl(f.path, 60, {download: f.name});
