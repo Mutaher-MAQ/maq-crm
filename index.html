@@ -508,7 +508,7 @@ function mapOpportunityFromDb(r){
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
     opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'', purchasePrice: r.purchase_price==null ? '' : Number(r.purchase_price), purchaseCurrency:r.purchase_currency||'',
-    maqQuoteNumber:r.maq_quote_number||'', trackerNo:r.tracker_no||null, customerDivision:r.customer_division||'', principalDivision:r.principal_division||'', payOrderStatus:r.pay_order_status||'', payOrderAmount:r.pay_order_amount==null?'':Number(r.pay_order_amount), payOrderNumber:r.pay_order_number||'', payOrderBank:r.pay_order_bank||'', payOrderDate: r.pay_order_date ? new Date(r.pay_order_date+'T00:00:00').getTime() : null, payOrderExpiry: r.pay_order_expiry ? new Date(r.pay_order_expiry+'T00:00:00').getTime() : null, payOrderReturned: r.pay_order_returned ? new Date(r.pay_order_returned+'T00:00:00').getTime() : null, perfBondNumber:r.perf_bond_number||'', perfBondBank:r.perf_bond_bank||'', perfBondAmount:r.perf_bond_amount==null?'':Number(r.perf_bond_amount), perfBondExpiry: r.perf_bond_expiry ? new Date(r.perf_bond_expiry+'T00:00:00').getTime() : null, perfBondReturned: r.perf_bond_returned ? new Date(r.perf_bond_returned+'T00:00:00').getTime() : null,
+    maqQuoteNumber:r.maq_quote_number||'', trackerNo:r.tracker_no||null, customerDivision:r.customer_division||'', principalDivision:r.principal_division||'', payOrderStatus:r.pay_order_status||'', payOrderAmount:r.pay_order_amount==null?'':Number(r.pay_order_amount), payOrderNumber:r.pay_order_number||'', payOrderBank:r.pay_order_bank||'', payOrderDate: r.pay_order_date ? new Date(r.pay_order_date+'T00:00:00').getTime() : null, payOrderExpiry: r.pay_order_expiry ? new Date(r.pay_order_expiry+'T00:00:00').getTime() : null, payOrderReturned: r.pay_order_returned ? new Date(r.pay_order_returned+'T00:00:00').getTime() : null, perfBondStatus:r.perf_bond_status||'', perfBondNumber:r.perf_bond_number||'', perfBondBank:r.perf_bond_bank||'', perfBondAmount:r.perf_bond_amount==null?'':Number(r.perf_bond_amount), perfBondExpiry: r.perf_bond_expiry ? new Date(r.perf_bond_expiry+'T00:00:00').getTime() : null, perfBondReturned: r.perf_bond_returned ? new Date(r.perf_bond_returned+'T00:00:00').getTime() : null,
     rfqNumber:r.rfq_number||'',rfqDate: r.rfq_date? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
@@ -529,7 +529,6 @@ function oppCustomer(o){ const n = customerName(o.customerId); return o.customer
 // Shows or hides the division dropdowns for whatever customer and principal the form has selected right now
 function syncDivisions(keep){
   const form = document.getElementById('opportunity-form'); if(!form || !modal) return;
-  const payBox = form.querySelector('[data-pay-order]'); if(payBox) payBox.style.display = form.elements.payOrderStatus.value ? '' : 'none';
   const o = [...state.opportunities, ...(state.archivedOpps||[])].find(x=>x.id===modal.id) || {};
   const picked = n => form.elements[n] ? form.elements[n].value : '';
   [['customer','customerDivision','Customer Division', divisionsOf(state.customers, [picked('customerId')])],
@@ -543,13 +542,14 @@ function syncDivisions(keep){
 const PAY_ORDER_STATUSES = {needed:'To be arranged', given:'With customer', returned:'Returned to us', forfeited:'Forfeited'};
 // Still with the customer although the bid is over or the pay order has run out
 function payOrderCollect(o){ return o.payOrderStatus==='given' && (o.winLose==='lost' || o.rfqStatus==='not_interested' || (!!o.payOrderExpiry && o.payOrderExpiry < new Date().setHours(0,0,0,0))); }
+function bondStatus(chosen, details, returned){ const s = chosen || (details ? 'given' : ''); return s==='given' && returned ? 'returned' : (s||null); }
 function payOrderMoney(n){ return 'PKR '+Number(n||0).toLocaleString('en-US'); }
 function payOrderFieldsHtml(o){
   const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
   const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
   return `<div class="form-section-title">Bid bond / Pay order</div>
       <div class="field"><label>Bid bond / Pay order status</label><select name="payOrderStatus" data-action="pay-order-status"><option value="">No bid bond / pay order</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.payOrderStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
-      <div data-pay-order style="${o.payOrderStatus?'':'display:none;'}">
+      <div data-pay-order>
         <div class="field-row">${box('Amount (PKR)', 'payOrderAmount', o.payOrderAmount, 'type="number" min="0" step="any"')}${box('Bid bond / Pay order #', 'payOrderNumber', o.payOrderNumber)}</div>
         <div class="field-row">${box('Bank name', 'payOrderBank', o.payOrderBank)}${date('Pay order date', 'payOrderDate', o.payOrderDate)}</div>
         <div class="field-row">${date('Valid till', 'payOrderExpiry', o.payOrderExpiry)}${date('Returned on', 'payOrderReturned', o.payOrderReturned)}</div>
@@ -564,29 +564,35 @@ function payOrderRow(o){
       <div class="task-title">${esc(o.itemProduct||o.projectName||'RFQ')}<div class="sub-text">${esc(oppCustomer(o))} - Bid bond${o.payOrderAmount?' - '+payOrderMoney(o.payOrderAmount):''}${o.payOrderNumber?' - '+esc(o.payOrderNumber):''}</div></div>${payOrderBadge(o)}
     </div>`;
 }
-// Performance bonds given with an order. Out until a returned date is entered.
-function perfBondOut(o){ return (!!o.perfBondNumber || !!o.perfBondAmount) && !o.perfBondReturned; }
-function perfBondCollect(o){ return perfBondOut(o) && !!o.perfBondExpiry && o.perfBondExpiry < new Date().setHours(0,0,0,0); }
+// Performance bonds given with an order. Status as for bid bonds: to be arranged, with customer, returned, forfeited.
+function perfBondCollect(o){ return o.perfBondStatus==='given' && !!o.perfBondExpiry && o.perfBondExpiry < new Date().setHours(0,0,0,0); }
+function perfBondBadge(o){
+  if(o.perfBondStatus==='needed') return '<span class="badge badge-amber">To arrange</span>';
+  return perfBondCollect(o) ? '<span class="badge badge-red">Collect back</span>' : '<span class="badge badge-gray">With customer</span>';
+}
 function perfBondFieldsHtml(o){
   const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
   const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
-  return `<div class="form-section-title">Performance bond</div>
-      <div class="field-row">${box('Performance bond #', 'perfBondNumber', o.perfBondNumber)}${box('Bank', 'perfBondBank', o.perfBondBank)}</div>
-      <div class="field-row">${box('Amount (PKR)', 'perfBondAmount', o.perfBondAmount, 'type="number" min="0" step="any"')}${date('Valid till', 'perfBondExpiry', o.perfBondExpiry)}</div>
-      <div class="field-row">${date('Returned on', 'perfBondReturned', o.perfBondReturned)}<div class="field"></div></div>`;
+  return `<div class="form-section-title">Performance bond (given with the order)</div>
+      <div class="field"><label>Performance bond status</label><select name="perfBondStatus" data-action="perf-bond-status"><option value="">No performance bond</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.perfBondStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
+      <div data-perf-bond>
+        <div class="field-row">${box('Performance bond / Pay order #', 'perfBondNumber', o.perfBondNumber)}${box('Bank name', 'perfBondBank', o.perfBondBank)}</div>
+        <div class="field-row">${box('Amount (PKR)', 'perfBondAmount', o.perfBondAmount, 'type="number" min="0" step="any"')}${date('Valid till', 'perfBondExpiry', o.perfBondExpiry)}</div>
+        <div class="field-row">${date('Returned on', 'perfBondReturned', o.perfBondReturned)}<div class="field"></div></div>
+      </div>`;
 }
 function perfBondRow(o){
   return `<div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
-      <div class="task-title">${esc(o.itemProduct||o.projectName||'Order')}<div class="sub-text">${esc(oppCustomer(o))} - Performance bond${o.perfBondAmount?' - '+payOrderMoney(o.perfBondAmount):''}${o.perfBondNumber?' - '+esc(o.perfBondNumber):''}</div></div>${perfBondCollect(o) ? '<span class="badge badge-red">Collect back</span>' : '<span class="badge badge-gray">With customer</span>'}
+      <div class="task-title">${esc(o.itemProduct||o.projectName||'Order')}<div class="sub-text">${esc(oppCustomer(o))} - Performance bond${o.perfBondAmount?' - '+payOrderMoney(o.perfBondAmount):''}${o.perfBondNumber?' - '+esc(o.perfBondNumber):''}</div></div>${perfBondBadge(o)}
     </div>`;
 }
-// Dashboard: pay orders to arrange, and bid or performance bonds whose money is still out
+// Dashboard: bid and performance bonds still to arrange, or whose money is still out
 function payOrderPanel(){
   const items = [
     ...state.opportunities.filter(o => o.payOrderStatus==='given' || (o.payOrderStatus==='needed' && o.winLose!=='lost' && o.rfqStatus!=='not_interested'))
       .map(o => ({rank: payOrderCollect(o) ? 0 : (o.payOrderStatus==='needed' ? 1 : 2), out: o.payOrderStatus==='given' ? Number(o.payOrderAmount)||0 : 0, html: payOrderRow(o)})),
-    ...state.opportunities.filter(perfBondOut)
-      .map(o => ({rank: perfBondCollect(o) ? 0 : 2, out: Number(o.perfBondAmount)||0, html: perfBondRow(o)}))
+    ...state.opportunities.filter(o => o.perfBondStatus==='given' || o.perfBondStatus==='needed')
+      .map(o => ({rank: perfBondCollect(o) ? 0 : (o.perfBondStatus==='needed' ? 1 : 2), out: o.perfBondStatus==='given' ? Number(o.perfBondAmount)||0 : 0, html: perfBondRow(o)}))
   ].sort((a,b)=>a.rank-b.rank);
   if(!items.length) return '';
   const total = items.reduce((a,x)=>a+x.out, 0);
@@ -1745,7 +1751,7 @@ function trackerLine(o, cls){
   if(o.trackerNo) parts.push('S.No '+o.trackerNo);
   if(o.rfqDate) parts.push('RFQ date '+fmtDate(o.rfqDate)+(o.rfqDateEstimated?' (est.)':''));
   if(o.payOrderStatus) parts.push('Bid bond '+(o.payOrderAmount?payOrderMoney(o.payOrderAmount)+' ':'')+'('+PAY_ORDER_STATUSES[o.payOrderStatus].toLowerCase()+')');
-  if(o.perfBondNumber || o.perfBondAmount) parts.push('Performance bond '+(o.perfBondAmount?payOrderMoney(o.perfBondAmount)+' ':'')+(o.perfBondReturned?'(returned to us)':'(with customer)'));
+  if(o.perfBondStatus) parts.push('Performance bond '+(o.perfBondAmount?payOrderMoney(o.perfBondAmount)+' ':'')+'('+PAY_ORDER_STATUSES[o.perfBondStatus].toLowerCase()+')');
   return parts.length ? `<div class="${cls||'sub-text'}">${parts.join(' · ')}</div>` : '';
 }
 function matchesSearch(o){
@@ -3705,7 +3711,8 @@ function attachGlobalHandlers(){
   }, 'change');
   // Picking a service principal (e.g. Bureau Veritas) switches the form to service wording and hides LC.
   bind('division-check', ()=>syncDivisions(), 'change');
-  bind('pay-order-status', ()=>syncDivisions(), 'change');
+  bind('pay-order-status', el=>{ if(!el.value) el.closest('form').querySelectorAll('[data-pay-order] input').forEach(i=>{ i.value=''; }); }, 'change');
+  bind('perf-bond-status', el=>{ if(!el.value) el.closest('form').querySelectorAll('[data-perf-bond] input').forEach(i=>{ i.value=''; }); }, 'change');
   bind('svc-check',(el)=>{
     const form = el.closest('form'); if(!form || !modal) return;
     syncDivisions();
@@ -3959,8 +3966,8 @@ function attachGlobalHandlers(){
       payload.win_lose = fd.get('winLose');
       payload.lose_reason = fd.get('loseReason').trim()||null;
       if(fd.has('payOrderStatus')){
-        const po = n => fd.get('payOrderStatus') ? (fd.get(n)||'').trim() : '';
-        payload.pay_order_status = fd.get('payOrderStatus')||null;
+        const po = n => (fd.get(n)||'').trim();
+        payload.pay_order_status = bondStatus(po('payOrderStatus'), po('payOrderNumber')||po('payOrderBank')||po('payOrderAmount'), po('payOrderReturned'));
         payload.pay_order_amount = po('payOrderAmount') ? Number(po('payOrderAmount')) : null;
         payload.pay_order_number = po('payOrderNumber')||null;
         payload.pay_order_bank = po('payOrderBank')||null;
@@ -3983,6 +3990,7 @@ function attachGlobalHandlers(){
         payload.ctr_number = fd.get('ctrNumber').trim()||null;
         if(fd.has('perfBondNumber')){
           const pb = n => (fd.get(n)||'').trim();
+          payload.perf_bond_status = bondStatus(pb('perfBondStatus'), pb('perfBondNumber')||pb('perfBondBank')||pb('perfBondAmount'), pb('perfBondReturned'));
           payload.perf_bond_number = pb('perfBondNumber')||null;
           payload.perf_bond_bank = pb('perfBondBank')||null;
           payload.perf_bond_amount = pb('perfBondAmount') ? Number(pb('perfBondAmount')) : null;
