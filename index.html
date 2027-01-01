@@ -547,7 +547,7 @@ function payOrderMoney(n){ return 'PKR '+Number(n||0).toLocaleString('en-US'); }
 function payOrderFieldsHtml(o){
   const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
   const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
-  return `<div class="form-section-title">Bid bond / Pay order</div>
+  return `<div style="font-weight:700;font-size:13px;margin:0 0 8px;">Bid bond / Pay order (with the offer)</div>
       <div class="field"><label>Bid bond / Pay order status</label><select name="payOrderStatus" data-action="pay-order-status"><option value="">No bid bond / pay order</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.payOrderStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
       <div data-pay-order>
         <div class="field-row">${box('Amount (PKR)', 'payOrderAmount', o.payOrderAmount, 'type="number" min="0" step="any"')}${box('Bid bond / Pay order #', 'payOrderNumber', o.payOrderNumber)}</div>
@@ -573,7 +573,7 @@ function perfBondBadge(o){
 function perfBondFieldsHtml(o){
   const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
   const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
-  return `<div class="form-section-title">Performance bond (given with the order)</div>
+  return `<div style="font-weight:700;font-size:13px;margin:16px 0 8px;">Performance bond (with the order)</div>
       <div class="field"><label>Performance bond status</label><select name="perfBondStatus" data-action="perf-bond-status"><option value="">No performance bond</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.perfBondStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
       <div data-perf-bond>
         <div class="field-row">${box('Performance bond / Pay order #', 'perfBondNumber', o.perfBondNumber)}${box('Bank name', 'perfBondBank', o.perfBondBank)}</div>
@@ -581,6 +581,8 @@ function perfBondFieldsHtml(o){
         <div class="field-row">${date('Returned on', 'perfBondReturned', o.perfBondReturned)}<div class="field"></div></div>
       </div>`;
 }
+// One form section for both bonds, on RFQs and orders alike
+function bondFieldsHtml(o){ return '<div class="form-section-title">Bid bond &amp; Performance bond</div>' + payOrderFieldsHtml(o) + perfBondFieldsHtml(o); }
 function perfBondRow(o){
   return `<div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
       <div class="task-title">${esc(o.itemProduct||o.projectName||'Order')}<div class="sub-text">${esc(oppCustomer(o))} - Performance bond${o.perfBondAmount?' - '+payOrderMoney(o.perfBondAmount):''}${o.perfBondNumber?' - '+esc(o.perfBondNumber):''}</div></div>${perfBondBadge(o)}
@@ -591,7 +593,7 @@ function payOrderPanel(){
   const items = [
     ...state.opportunities.filter(o => o.payOrderStatus==='given' || (o.payOrderStatus==='needed' && o.winLose!=='lost' && o.rfqStatus!=='not_interested'))
       .map(o => ({rank: payOrderCollect(o) ? 0 : (o.payOrderStatus==='needed' ? 1 : 2), out: o.payOrderStatus==='given' ? Number(o.payOrderAmount)||0 : 0, html: payOrderRow(o)})),
-    ...state.opportunities.filter(o => o.perfBondStatus==='given' || o.perfBondStatus==='needed')
+    ...state.opportunities.filter(o => o.perfBondStatus==='given' || (o.perfBondStatus==='needed' && o.winLose!=='lost' && o.rfqStatus!=='not_interested'))
       .map(o => ({rank: perfBondCollect(o) ? 0 : (o.perfBondStatus==='needed' ? 1 : 2), out: o.perfBondStatus==='given' ? Number(o.perfBondAmount)||0 : 0, html: perfBondRow(o)}))
   ].sort((a,b)=>a.rank-b.rank);
   if(!items.length) return '';
@@ -3354,7 +3356,6 @@ function renderOpportunityForm(){
         <div class="field"><label>Outcome</label><select name="winLose">${WIN_LOSE.map(w=>`<option value="${w.id}" ${w.id===o.winLose?'selected':''}>${w.label}</option>`).join('')}</select></div>
         <div class="field"><label>Lose Reason (if lost)</label><input name="loseReason" value="${esc(o.loseReason)}"></div>
       </div>
-      ${payOrderFieldsHtml(o)}
       `}
 
       ${isOrder ? `
@@ -3379,8 +3380,6 @@ function renderOpportunityForm(){
         <div class="field"><label>${svc?'Service Delivery':'Shipment Status'}</label><select name="shipmentStatus">${(svc?SERVICE_STATUSES:SIMPLE_STATUSES).map(s=>`<option value="${s.id}" ${s.id===o.shipmentStatus?'selected':''}>${s.label}</option>`).join('')}</select></div>
       </div>
 
-      ${perfBondFieldsHtml(o)}
-
       ${canSeePayments() ? `<div class="form-section-title">Payment / Commission</div>
       <div class="field-row">
         <div class="field"><label>Sale Date</label><input name="saleDate" type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" value="${saleDateVal}"></div>
@@ -3391,6 +3390,8 @@ function renderOpportunityForm(){
         <div class="field"><label>Commission Rate</label><input name="commissionRate" type="number" min="0" step="0.01" value="${esc(o.commissionRate)}"></div>
       </div>` : ''}
       ` : ''}
+
+      ${isLead ? '' : bondFieldsHtml(o)}
 
       ${isLead ? '' : `<div id="pm-fields" style="${(modal.pmForced !== undefined ? modal.pmForced : isPanametricsOpp(editing)) ? '' : 'display:none;'}">
         <div class="form-section-title">Panametrics tracker</div>
@@ -3975,6 +3976,15 @@ function attachGlobalHandlers(){
         payload.pay_order_expiry = po('payOrderExpiry') ? dmyToIso(po('payOrderExpiry')) : null;
         payload.pay_order_returned = po('payOrderReturned') ? dmyToIso(po('payOrderReturned')) : null;
       }
+      if(fd.has('perfBondNumber')){
+        const pb = n => (fd.get(n)||'').trim();
+        payload.perf_bond_status = bondStatus(pb('perfBondStatus'), pb('perfBondNumber')||pb('perfBondBank')||pb('perfBondAmount'), pb('perfBondReturned'));
+        payload.perf_bond_number = pb('perfBondNumber')||null;
+        payload.perf_bond_bank = pb('perfBondBank')||null;
+        payload.perf_bond_amount = pb('perfBondAmount') ? Number(pb('perfBondAmount')) : null;
+        payload.perf_bond_expiry = pb('perfBondExpiry') ? dmyToIso(pb('perfBondExpiry')) : null;
+        payload.perf_bond_returned = pb('perfBondReturned') ? dmyToIso(pb('perfBondReturned')) : null;
+      }
       if(stage !== 'order'){
         payload.rfq_status = fd.get('rfqStatus');
         payload.expected_quarter = fd.get('expectedQuarter')||null;
@@ -3988,15 +3998,6 @@ function attachGlobalHandlers(){
       // PO fields only exist on the order form; an RFQ just marked Won keeps its offer value and gets PO details later
       if(fd.has('ctrNumber') && (stage === 'order' || payload.pipeline_stage === 'order')){
         payload.ctr_number = fd.get('ctrNumber').trim()||null;
-        if(fd.has('perfBondNumber')){
-          const pb = n => (fd.get(n)||'').trim();
-          payload.perf_bond_status = bondStatus(pb('perfBondStatus'), pb('perfBondNumber')||pb('perfBondBank')||pb('perfBondAmount'), pb('perfBondReturned'));
-          payload.perf_bond_number = pb('perfBondNumber')||null;
-          payload.perf_bond_bank = pb('perfBondBank')||null;
-          payload.perf_bond_amount = pb('perfBondAmount') ? Number(pb('perfBondAmount')) : null;
-          payload.perf_bond_expiry = pb('perfBondExpiry') ? dmyToIso(pb('perfBondExpiry')) : null;
-          payload.perf_bond_returned = pb('perfBondReturned') ? dmyToIso(pb('perfBondReturned')) : null;
-        }
         payload.job_number = (fd.get('jobNumber')||'').trim()||null;
         payload.po_number = fd.get('poNumber').trim()||null;
         payload.po_date = dmyToIso(fd.get('poDate'));
