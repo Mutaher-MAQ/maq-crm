@@ -508,7 +508,7 @@ function mapOpportunityFromDb(r){
     customerId:r.customer_id||'', projectName:r.project_name||'', itemProduct:r.item_product||'', assignedTo:r.assigned_to||'',
     leadStatus:r.lead_status||'to_do', leadSource:r.lead_source||'', leadScore:r.lead_score,
     opportunityType:r.opportunity_type||'', opportunityNumber:r.opportunity_number||'', expectedQuarter:r.expected_quarter||'', expectedYear:r.expected_year||'', serviceLine:r.service_line||'', bvStatus:r.bv_status||'', industry:r.industry||'', category:r.category||'', latestUpdate:r.latest_update||'', purchasePrice: r.purchase_price==null ? '' : Number(r.purchase_price), purchaseCurrency:r.purchase_currency||'',
-    maqQuoteNumber:r.maq_quote_number||'', trackerNo:r.tracker_no||null, customerDivision:r.customer_division||'', principalDivision:r.principal_division||'', payOrderStatus:r.pay_order_status||'', payOrderAmount:r.pay_order_amount==null?'':Number(r.pay_order_amount), payOrderNumber:r.pay_order_number||'', payOrderBank:r.pay_order_bank||'', payOrderDate: r.pay_order_date ? new Date(r.pay_order_date+'T00:00:00').getTime() : null, payOrderExpiry: r.pay_order_expiry ? new Date(r.pay_order_expiry+'T00:00:00').getTime() : null, payOrderReturned: r.pay_order_returned ? new Date(r.pay_order_returned+'T00:00:00').getTime() : null,
+    maqQuoteNumber:r.maq_quote_number||'', trackerNo:r.tracker_no||null, customerDivision:r.customer_division||'', principalDivision:r.principal_division||'', payOrderStatus:r.pay_order_status||'', payOrderAmount:r.pay_order_amount==null?'':Number(r.pay_order_amount), payOrderNumber:r.pay_order_number||'', payOrderBank:r.pay_order_bank||'', payOrderDate: r.pay_order_date ? new Date(r.pay_order_date+'T00:00:00').getTime() : null, payOrderExpiry: r.pay_order_expiry ? new Date(r.pay_order_expiry+'T00:00:00').getTime() : null, payOrderReturned: r.pay_order_returned ? new Date(r.pay_order_returned+'T00:00:00').getTime() : null, perfBondNumber:r.perf_bond_number||'', perfBondBank:r.perf_bond_bank||'', perfBondAmount:r.perf_bond_amount==null?'':Number(r.perf_bond_amount), perfBondExpiry: r.perf_bond_expiry ? new Date(r.perf_bond_expiry+'T00:00:00').getTime() : null, perfBondReturned: r.perf_bond_returned ? new Date(r.perf_bond_returned+'T00:00:00').getTime() : null,
     rfqNumber:r.rfq_number||'',rfqDate: r.rfq_date? new Date(r.rfq_date+'T00:00:00').getTime() : null, rfqDateEstimated:!!r.rfq_date_estimated,
     oemReferenceNumber:r.oem_reference_number||'', priority:r.priority||'',
     followUpAction:r.follow_up_action||'', followUpDate: r.follow_up_date ? new Date(r.follow_up_date+'T00:00:00').getTime() : null, dueDate: r.due_date ? new Date(r.due_date+'T00:00:00').getTime() : null, contactMethod:r.contact_method||'', rfqStatus:(r.rfq_status==='awaiting_response' ? 'offer_submitted' : r.rfq_status)||'not_started',
@@ -547,11 +547,11 @@ function payOrderMoney(n){ return 'PKR '+Number(n||0).toLocaleString('en-US'); }
 function payOrderFieldsHtml(o){
   const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
   const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
-  return `<div class="form-section-title">Pay order (bid security)</div>
-      <div class="field"><label>Pay order status</label><select name="payOrderStatus" data-action="pay-order-status"><option value="">No pay order</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.payOrderStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
+  return `<div class="form-section-title">Bid bond / Pay order</div>
+      <div class="field"><label>Bid bond / Pay order status</label><select name="payOrderStatus" data-action="pay-order-status"><option value="">No bid bond / pay order</option>${Object.entries(PAY_ORDER_STATUSES).map(([id,label])=>`<option value="${id}" ${o.payOrderStatus===id?'selected':''}>${label}</option>`).join('')}</select></div>
       <div data-pay-order style="${o.payOrderStatus?'':'display:none;'}">
-        <div class="field-row">${box('Amount (PKR)', 'payOrderAmount', o.payOrderAmount, 'type="number" min="0" step="any"')}${box('Pay order #', 'payOrderNumber', o.payOrderNumber)}</div>
-        <div class="field-row">${box('Bank', 'payOrderBank', o.payOrderBank)}${date('Pay order date', 'payOrderDate', o.payOrderDate)}</div>
+        <div class="field-row">${box('Amount (PKR)', 'payOrderAmount', o.payOrderAmount, 'type="number" min="0" step="any"')}${box('Bid bond / Pay order #', 'payOrderNumber', o.payOrderNumber)}</div>
+        <div class="field-row">${box('Bank name', 'payOrderBank', o.payOrderBank)}${date('Pay order date', 'payOrderDate', o.payOrderDate)}</div>
         <div class="field-row">${date('Valid till', 'payOrderExpiry', o.payOrderExpiry)}${date('Returned on', 'payOrderReturned', o.payOrderReturned)}</div>
       </div>`;
 }
@@ -561,16 +561,36 @@ function payOrderBadge(o){
 }
 function payOrderRow(o){
   return `<div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
-      <div class="task-title">${esc(o.itemProduct||o.projectName||'RFQ')}<div class="sub-text">${esc(oppCustomer(o))}${o.payOrderAmount?' - '+payOrderMoney(o.payOrderAmount):''}${o.payOrderNumber?' - '+esc(o.payOrderNumber):''}</div></div>${payOrderBadge(o)}
+      <div class="task-title">${esc(o.itemProduct||o.projectName||'RFQ')}<div class="sub-text">${esc(oppCustomer(o))} - Bid bond${o.payOrderAmount?' - '+payOrderMoney(o.payOrderAmount):''}${o.payOrderNumber?' - '+esc(o.payOrderNumber):''}</div></div>${payOrderBadge(o)}
     </div>`;
 }
-// Dashboard: pay orders to arrange, and those whose money is still out
+// Performance bonds given with an order. Out until a returned date is entered.
+function perfBondOut(o){ return (!!o.perfBondNumber || !!o.perfBondAmount) && !o.perfBondReturned; }
+function perfBondCollect(o){ return perfBondOut(o) && !!o.perfBondExpiry && o.perfBondExpiry < new Date().setHours(0,0,0,0); }
+function perfBondFieldsHtml(o){
+  const box = (label, name, value, extra='') => `<div class="field"><label>${label}</label><input name="${name}" value="${esc(value||'')}" ${extra}></div>`;
+  const date = (label, name, ts) => box(label, name, isoDay(ts), 'type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off"');
+  return `<div class="form-section-title">Performance bond</div>
+      <div class="field-row">${box('Performance bond #', 'perfBondNumber', o.perfBondNumber)}${box('Bank', 'perfBondBank', o.perfBondBank)}</div>
+      <div class="field-row">${box('Amount (PKR)', 'perfBondAmount', o.perfBondAmount, 'type="number" min="0" step="any"')}${date('Valid till', 'perfBondExpiry', o.perfBondExpiry)}</div>
+      <div class="field-row">${date('Returned on', 'perfBondReturned', o.perfBondReturned)}<div class="field"></div></div>`;
+}
+function perfBondRow(o){
+  return `<div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
+      <div class="task-title">${esc(o.itemProduct||o.projectName||'Order')}<div class="sub-text">${esc(oppCustomer(o))} - Performance bond${o.perfBondAmount?' - '+payOrderMoney(o.perfBondAmount):''}${o.perfBondNumber?' - '+esc(o.perfBondNumber):''}</div></div>${perfBondCollect(o) ? '<span class="badge badge-red">Collect back</span>' : '<span class="badge badge-gray">With customer</span>'}
+    </div>`;
+}
+// Dashboard: pay orders to arrange, and bid or performance bonds whose money is still out
 function payOrderPanel(){
-  const rank = o => payOrderCollect(o) ? 0 : (o.payOrderStatus==='needed' ? 1 : 2);
-  const open = state.opportunities.filter(o => o.payOrderStatus==='given' || (o.payOrderStatus==='needed' && o.winLose!=='lost' && o.rfqStatus!=='not_interested')).sort((a,b)=>rank(a)-rank(b));
-  if(!open.length) return '';
-  const total = open.filter(o=>o.payOrderStatus==='given').reduce((a,o)=>a+(Number(o.payOrderAmount)||0), 0);
-  return `<div class="panel-title" style="margin-top:22px;">Pay Orders <span class="badge badge-gray">${payOrderMoney(total)} out</span></div>${open.map(payOrderRow).join('')}`;
+  const items = [
+    ...state.opportunities.filter(o => o.payOrderStatus==='given' || (o.payOrderStatus==='needed' && o.winLose!=='lost' && o.rfqStatus!=='not_interested'))
+      .map(o => ({rank: payOrderCollect(o) ? 0 : (o.payOrderStatus==='needed' ? 1 : 2), out: o.payOrderStatus==='given' ? Number(o.payOrderAmount)||0 : 0, html: payOrderRow(o)})),
+    ...state.opportunities.filter(perfBondOut)
+      .map(o => ({rank: perfBondCollect(o) ? 0 : 2, out: Number(o.perfBondAmount)||0, html: perfBondRow(o)}))
+  ].sort((a,b)=>a.rank-b.rank);
+  if(!items.length) return '';
+  const total = items.reduce((a,x)=>a+x.out, 0);
+  return `<div class="panel-title" style="margin-top:22px;">Bonds &amp; Pay Orders <span class="badge badge-gray">${payOrderMoney(total)} out</span></div>${items.map(x=>x.html).join('')}`;
 }
 function upsertLocal(collection, item){
   // Archived opportunities live in their own list so every page, total and export ignores them
@@ -1671,7 +1691,8 @@ function myAlerts(){
     .sort((a,b)=>a.dueDate-b.dueDate);
   const tasks = state.tasks.filter(t=>!t.done && t.dueDate && t.dueDate <= today0).sort((a,b)=>a.dueDate-b.dueDate);
   const payOrders = state.opportunities.filter(o=>o.assignedTo===me && payOrderCollect(o));
-  return {followUps, offers, tasks, payOrders, total: followUps.length + offers.length + tasks.length + payOrders.length};
+  const perfBonds = state.opportunities.filter(o=>o.assignedTo===me && perfBondCollect(o));
+  return {followUps, offers, tasks, payOrders, perfBonds, total: followUps.length + offers.length + tasks.length + payOrders.length + perfBonds.length};
 }
 function dueWords(ts){
   const d = Math.round((ts - new Date().setHours(0,0,0,0))/DAY_MS);
@@ -1680,14 +1701,14 @@ function dueWords(ts){
   return {text:`Due in ${d}d`, badge:'badge-amber'};
 }
 function renderAlerts(){
-  const {followUps, offers, tasks, payOrders, total} = myAlerts();
+  const {followUps, offers, tasks, payOrders, perfBonds, total} = myAlerts();
   const oppRow = (o, badge) => `
     <div class="task-row" data-action="open-opportunity" data-id="${o.id}" style="cursor:pointer">
       <div class="task-title">${esc(o.projectName||o.itemProduct||'RFQ')}${o.rfqNumber?` <span class="sub-text">#${esc(o.rfqNumber)}</span>`:''}<div class="sub-text">${esc(oppCustomer(o))}</div></div>${badge}
     </div>`;
   const section = (title, rows) => rows ? `<div class="panel-title" style="margin-top:14px;">${title}</div>${rows}` : '';
   const body = total ? `
-    ${section('Pay orders to collect back', payOrders.map(o=>oppRow(o, payOrderBadge(o))).join(''))}
+    ${section('Bonds and pay orders to collect back', payOrders.map(o=>oppRow(o, '<span class="badge badge-red">Collect bid bond</span>')).concat(perfBonds.map(o=>oppRow(o, '<span class="badge badge-red">Collect performance bond</span>'))).join(''))}
     ${section('Follow-ups', followUps.map(({o,f})=>oppRow(o, `<span class="badge ${f.badge}">${f.label}</span>`)).join(''))}
     ${section('Offers due', offers.map(o=>{ const w = dueWords(o.dueDate); return oppRow(o, `<span class="badge ${w.badge}">${w.text}</span>`); }).join(''))}
     ${section('Tasks', tasks.map(t=>{ const w = dueWords(t.dueDate); return `
@@ -1723,13 +1744,14 @@ function trackerLine(o, cls){
   const parts = [];
   if(o.trackerNo) parts.push('S.No '+o.trackerNo);
   if(o.rfqDate) parts.push('RFQ date '+fmtDate(o.rfqDate)+(o.rfqDateEstimated?' (est.)':''));
-  if(o.payOrderStatus) parts.push('Pay order '+(o.payOrderAmount?payOrderMoney(o.payOrderAmount)+' ':'')+'('+PAY_ORDER_STATUSES[o.payOrderStatus].toLowerCase()+')');
+  if(o.payOrderStatus) parts.push('Bid bond '+(o.payOrderAmount?payOrderMoney(o.payOrderAmount)+' ':'')+'('+PAY_ORDER_STATUSES[o.payOrderStatus].toLowerCase()+')');
+  if(o.perfBondNumber || o.perfBondAmount) parts.push('Performance bond '+(o.perfBondAmount?payOrderMoney(o.perfBondAmount)+' ':'')+(o.perfBondReturned?'(returned to us)':'(with customer)'));
   return parts.length ? `<div class="${cls||'sub-text'}">${parts.join(' · ')}</div>` : '';
 }
 function matchesSearch(o){
   if(!passFzc(o)) return false;
   const q = searchQuery.toLowerCase(); if(!q) return true;
-  return [o.trackerNo?'S.No '+o.trackerNo:'', o.projectName,o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, o.maqQuoteNumber, oppCustomer(o), o.principalDivision, o.payOrderNumber, oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
+  return [o.trackerNo?'S.No '+o.trackerNo:'', o.projectName,o.itemProduct, o.rfqNumber, o.opportunityNumber, o.oemReferenceNumber, o.maqQuoteNumber, oppCustomer(o), o.principalDivision, o.payOrderNumber, o.perfBondNumber, oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):''].some(v=>(v||'').toLowerCase().includes(q));
 }
 function listToolbar(board, columns, counts, placeholder, exportAction){
   const cur = listStatus[board];
@@ -2012,7 +2034,7 @@ function renderArchived(){
 function orderRows(){
   const q = searchQuery.toLowerCase();
   return state.opportunities.filter(o => o.pipelineStage==='order' && passFzc(o) && (!deptFilter || o.department===deptFilter) && (
-    !q || (o.projectName||'').toLowerCase().includes(q) || (o.poNumber||'').toLowerCase().includes(q) || (o.jobNumber||'').toLowerCase().includes(q) || (o.opportunityNumber||'').toLowerCase().includes(q) ||
+    !q || (o.projectName||'').toLowerCase().includes(q) || (o.poNumber||'').toLowerCase().includes(q) || (o.jobNumber||'').toLowerCase().includes(q) || (o.payOrderNumber||'').toLowerCase().includes(q) || (o.perfBondNumber||'').toLowerCase().includes(q) || (o.opportunityNumber||'').toLowerCase().includes(q) ||
     (o.itemProduct||'').toLowerCase().includes(q) || (oppCustomer(o)+' '+o.principalDivision).toLowerCase().includes(q)
   )).sort((a,b)=>b.createdAt-a.createdAt);
 }
@@ -3351,6 +3373,8 @@ function renderOpportunityForm(){
         <div class="field"><label>${svc?'Service Delivery':'Shipment Status'}</label><select name="shipmentStatus">${(svc?SERVICE_STATUSES:SIMPLE_STATUSES).map(s=>`<option value="${s.id}" ${s.id===o.shipmentStatus?'selected':''}>${s.label}</option>`).join('')}</select></div>
       </div>
 
+      ${perfBondFieldsHtml(o)}
+
       ${canSeePayments() ? `<div class="form-section-title">Payment / Commission</div>
       <div class="field-row">
         <div class="field"><label>Sale Date</label><input name="saleDate" type="text" data-date inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" value="${saleDateVal}"></div>
@@ -3957,6 +3981,14 @@ function attachGlobalHandlers(){
       // PO fields only exist on the order form; an RFQ just marked Won keeps its offer value and gets PO details later
       if(fd.has('ctrNumber') && (stage === 'order' || payload.pipeline_stage === 'order')){
         payload.ctr_number = fd.get('ctrNumber').trim()||null;
+        if(fd.has('perfBondNumber')){
+          const pb = n => (fd.get(n)||'').trim();
+          payload.perf_bond_number = pb('perfBondNumber')||null;
+          payload.perf_bond_bank = pb('perfBondBank')||null;
+          payload.perf_bond_amount = pb('perfBondAmount') ? Number(pb('perfBondAmount')) : null;
+          payload.perf_bond_expiry = pb('perfBondExpiry') ? dmyToIso(pb('perfBondExpiry')) : null;
+          payload.perf_bond_returned = pb('perfBondReturned') ? dmyToIso(pb('perfBondReturned')) : null;
+        }
         payload.job_number = (fd.get('jobNumber')||'').trim()||null;
         payload.po_number = fd.get('poNumber').trim()||null;
         payload.po_date = dmyToIso(fd.get('poDate'));
