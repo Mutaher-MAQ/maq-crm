@@ -940,16 +940,20 @@ function exportWorkbook(filename, sheets){
   XLSX.writeFile(wb, filename);
   toast('Exported '+total+' rows in '+sheets.length+' sheets');
 }
-const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job # (assigned by principal)','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created','Notes'];
+// Opportunity type and the two bonds, as Excel columns
+const BOND_EXPORT_HEADERS = ['Bid Bond Status','Bid Bond / Pay Order #','Bid Bond Bank','Bid Bond Amount (PKR)','Performance Bond Status','Performance Bond #','Performance Bond Bank','Performance Bond Amount (PKR)'];
+const oppTypeText = o => (OPPORTUNITY_TYPES.find(t=>t.id===o.opportunityType)||{}).label||'';
+const bondExportCells = o => [PAY_ORDER_STATUSES[o.payOrderStatus]||'', o.payOrderNumber||'', o.payOrderBank||'', o.payOrderAmount||'', PAY_ORDER_STATUSES[o.perfBondStatus]||'', o.perfBondNumber||'', o.perfBondBank||'', o.perfBondAmount||''];
+const OPP_EXPORT_HEADERS = ['CRM Ref #','Type','Opportunity Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Currency','Value (offer or PO)','PO #','CTR #','Job # (assigned by principal)','PO Date','Principal','Payment Terms','LC Status','Shipment','Payment Status','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Outcome','Lose Reason','Owner','Department','MAQINT FZC','Created',...BOND_EXPORT_HEADERS,'Notes'];
 const expectedCloseText = o => o.expectedQuarter ? (o.expectedQuarter + (o.expectedYear ? ' '+o.expectedYear : '')) : '';
 function oppExportRow(o){
   const isOrder = o.pipelineStage==='order', isLead = o.pipelineStage==='lead';
   const stage = isLead ? ((LEAD_COLUMNS.find(c=>c.id===o.leadStatus)||{}).label||'') : (isOrder ? 'Order' : ((RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||''));
-  return [o.opportunityNumber||'', isOrder?'Order':(isLead?'Lead':'RFQ'), customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', stage, o.bvStatus||'',
+  return [o.opportunityNumber||'', isOrder?'Order':(isLead?'Lead':'RFQ'), oppTypeText(o), customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', stage, o.bvStatus||'',
     (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', o.poDate?fmtDate(o.poDate):'',
     (isOrder ? principalName(o.poPrincipalId) : oppPrincipalNames(o))||'', o.paymentTerms||'', isOrder?lcStatusInfo(lcEffective(o)).label:'', isOrder?deliveryInfo(o).label:'', isOrder&&canSeePayments()?(o.paymentStatus||''):'',
     o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), o.winLose||'', o.loseReason||'',
-    o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.maqintFzc?'Yes':'', o.createdAt?fmtDate(o.createdAt):'', o.notes||''];
+    o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.maqintFzc?'Yes':'', o.createdAt?fmtDate(o.createdAt):'', ...bondExportCells(o), o.notes||''];
 }
 /* Principal-specific Excel formats: some principals want updates on their own tracker sheet.
    Add an entry here (match = part of the principal's name) to give that principal its own layout. */
@@ -3482,8 +3486,8 @@ function attachGlobalHandlers(){
   });
   bind('export-rfqs', ()=>{
     const rows = state.opportunities.filter(o=>o.pipelineStage==='rfq').sort((a,b)=>b.createdAt-a.createdAt);
-    exportToExcel('rfqs.xlsx', ['CRM Ref #','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Offer Currency','Offer Value','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Follow-Up Action','Outcome','Lose Reason','Principal','Owner','Department','Notes'],
-      rows.map(o=>[o.opportunityNumber||'', customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', (RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||'', o.bvStatus||'', (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), (FOLLOW_UP_ACTIONS.find(x=>x.id===o.followUpAction)||{}).label||'', o.winLose||'', o.loseReason||'', oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.notes||'']));
+    exportToExcel('rfqs.xlsx', ['CRM Ref #','Opportunity Type','Customer','Project','Item/Product','RFQ #','Principal Ref','Stage','BV Status','Priority','Offer Currency','Offer Value','RFQ Date','Offer Due','Next Follow-Up','Expected Close','Follow-Up Action','Outcome','Lose Reason','Principal','Owner','Department',...BOND_EXPORT_HEADERS,'Notes'],
+      rows.map(o=>[o.opportunityNumber||'', oppTypeText(o), customerName(o.customerId), o.projectName||'', o.itemProduct||'', o.rfqNumber||'', o.oemReferenceNumber||'', (RFQ_COLUMNS.find(c=>c.id===o.rfqStatus)||{}).label||'', o.bvStatus||'', (PRIORITIES.find(p=>p.id===o.priority)||{}).label||'', o.currency||'', o.poValue||'', o.rfqDate?fmtDate(o.rfqDate):'', o.dueDate?fmtDate(o.dueDate):'', o.followUpDate?fmtDate(o.followUpDate):'', expectedCloseText(o), (FOLLOW_UP_ACTIONS.find(x=>x.id===o.followUpAction)||{}).label||'', o.winLose||'', o.loseReason||'', oppPrincipalNames(o), o.assignedTo?profileName(o.assignedTo):'', o.department||'', ...bondExportCells(o), o.notes||'']));
   });
   bind('export-payments', ()=>{
     const rows = state.opportunities.filter(o=>o.pipelineStage==='order' && o.winLose==='won');
@@ -3519,8 +3523,8 @@ function attachGlobalHandlers(){
   bind('export-lost', ()=>{
     const rows = lostRows();
     exportToExcel('lost-rfqs.xlsx',
-      ['Customer','Item/Product','RFQ #','Principal','Reason lost','Assigned To','Department','RFQ Date','Notes'],
-      rows.map(o=>[customerName(o.customerId), o.itemProduct||o.projectName||'', o.rfqNumber||'', oppPrincipalNames(o), o.loseReason||'', o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.rfqDate?fmtDate(o.rfqDate):'', o.notes||''])
+      ['Customer','Item/Product','RFQ #','Principal','Reason lost','Assigned To','Department','RFQ Date','Opportunity Type',...BOND_EXPORT_HEADERS,'Notes'],
+      rows.map(o=>[customerName(o.customerId), o.itemProduct||o.projectName||'', o.rfqNumber||'', oppPrincipalNames(o), o.loseReason||'', o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.rfqDate?fmtDate(o.rfqDate):'', oppTypeText(o), ...bondExportCells(o), o.notes||''])
     );
   });
   bind('archive-opp', async (el)=>{
@@ -3548,8 +3552,8 @@ function attachGlobalHandlers(){
   bind('export-orders', ()=>{
     const rows = orderRows();
     exportToExcel('orders.xlsx',
-      ['CRM Ref #','Customer','Item/Product','PO #','CTR #','Job # (assigned by principal)','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment Status','Payment Status','Assigned To','Department','Notes'],
-      rows.map(o=>[o.opportunityNumber||'', customerName(o.customerId), o.itemProduct||o.projectName||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', principalName(o.poPrincipalId), o.currency||'', o.poValue||'', o.paymentTerms||'', lcStatusInfo(lcEffective(o)).label, deliveryInfo(o).label, canSeePayments()?(o.paymentStatus||''):'', o.assignedTo?profileName(o.assignedTo):'', o.department||'', o.notes||''])
+      ['CRM Ref #','Opportunity Type','Customer','Item/Product','PO #','CTR #','Job # (assigned by principal)','Principal','Currency','PO Value','Payment Terms','LC Status','Shipment Status','Payment Status','Assigned To','Department',...BOND_EXPORT_HEADERS,'Notes'],
+      rows.map(o=>[o.opportunityNumber||'', oppTypeText(o), customerName(o.customerId), o.itemProduct||o.projectName||'', o.poNumber||'', o.ctrNumber||'', o.jobNumber||'', principalName(o.poPrincipalId), o.currency||'', o.poValue||'', o.paymentTerms||'', lcStatusInfo(lcEffective(o)).label, deliveryInfo(o).label, canSeePayments()?(o.paymentStatus||''):'', o.assignedTo?profileName(o.assignedTo):'', o.department||'', ...bondExportCells(o), o.notes||''])
     );
   });
   bind('export-customers', ()=>{
